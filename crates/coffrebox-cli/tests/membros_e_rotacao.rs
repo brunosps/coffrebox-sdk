@@ -24,6 +24,49 @@ fn member_json(p: &Persona, role: &str) -> Value {
     })
 }
 
+/// As rotas que o `member confirm` lê antes de mandar a concessão: o `convite` dado e a lista de
+/// membros só com a dona. O POST dos membros responde 201; devolve o caminho dele.
+fn rotas_do_confirm(srv: &FakeServer, vault_id: Uuid, dona: &Persona, convite: Value) -> String {
+    srv.route(
+        "GET",
+        &format!("/api/v1/vaults/{vault_id}/invites"),
+        200,
+        json!({ "invites": [convite] }),
+    );
+    srv.route(
+        "GET",
+        &format!("/api/v1/vaults/{vault_id}/members"),
+        200,
+        json!({ "members": [member_json(dona, "owner")] }),
+    );
+    let members_path = format!("/api/v1/vaults/{vault_id}/members");
+    srv.route("POST", &members_path, 201, json!({}));
+    members_path
+}
+
+/// Servidor falso com a sessão da dona e o snapshot de um cofre só dela. Devolve o servidor, a
+/// dona, a pasta da casa, o arquivo de sessão e o id do cofre.
+async fn cofre_so_da_dona(
+    pasta: &str,
+) -> (
+    FakeServer,
+    Persona,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    Uuid,
+) {
+    let srv = FakeServer::start().await;
+    let dona = Persona::new("dona@ficticio.local");
+    let vault_id = new_id();
+    let vk = VaultKey::generate().unwrap();
+    let snap = SnapSpec::da_dona(vault_id, &dona, &vk).json();
+    srv.route("GET", &snapshot_path(vault_id), 200, snap);
+    let home = temp_dir(pasta);
+    let sess = home.join("session.json");
+    write_session(&sess, &srv.url, &dona);
+    (srv, dona, home, sess, vault_id)
+}
+
 fn last4(fp: &str) -> String {
     fp[fp.len() - 4..].to_string()
 }
@@ -64,19 +107,8 @@ async fn ataque_impressao_digital_do_servidor_nao_libera_vk_para_chave_trocada()
     let vault_id = new_id();
     let vk = VaultKey::generate().unwrap();
     let snap = SnapSpec {
-        vault_id,
-        owner_user_id: dona.id,
-        owner_signer: &dona.keys,
-        roster: Some(vec![dona.roster_entry(VaultRole::Owner)]),
-        roster_version: 1,
-        roster_apps: vec![],
-        writer: (dona.id, &dona.keys),
-        grantor: (dona.id, &dona.keys),
-        recipient: (dona.id, &dona.keys),
-        vk: &vk,
-        key_version: 1,
-        revision: 2,
         items: vec![(new_id(), 1, "SEGREDO", "valor")],
+        ..SnapSpec::da_dona(vault_id, &dona, &vk)
     };
     srv.route("GET", &snapshot_path(vault_id), 200, snap.json());
 
@@ -85,20 +117,12 @@ async fn ataque_impressao_digital_do_servidor_nao_libera_vk_para_chave_trocada()
     lookup["enc_public_key"] = json!(atacante.keys.enc_public_envelope());
     lookup["sign_public_key"] = json!(atacante.keys.sign_public_envelope());
     srv.route("GET", "/api/v1/users/lookup", 200, lookup);
-    srv.route(
-        "GET",
-        &format!("/api/v1/vaults/{vault_id}/invites"),
-        200,
-        json!({ "invites": [{ "email": membro.email, "role": "editor" }] }),
+    let members_path = rotas_do_confirm(
+        &srv,
+        vault_id,
+        &dona,
+        json!({ "email": membro.email, "role": "editor", "accepted_at": "2026-11-26T12:00:00Z" }),
     );
-    srv.route(
-        "GET",
-        &format!("/api/v1/vaults/{vault_id}/members"),
-        200,
-        json!({ "members": [member_json(&dona, "owner")] }),
-    );
-    let members_path = format!("/api/v1/vaults/{vault_id}/members");
-    srv.route("POST", &members_path, 201, json!({}));
 
     let run = coffre(
         &["member", "confirm", &vault_id.to_string(), &membro.email],
@@ -130,31 +154,8 @@ async fn ataque_impressao_digital_do_servidor_nao_libera_vk_para_chave_trocada()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ataque_servidor_nao_escala_o_papel_do_convite() {
-    let srv = FakeServer::start().await;
-    let dona = Persona::new("dona@ficticio.local");
+    let (srv, dona, home, sess, vault_id) = cofre_so_da_dona("membro-papel").await;
     let membro = Persona::new("membro@ficticio.local");
-    let home = temp_dir("membro-papel");
-    let sess = home.join("session.json");
-    write_session(&sess, &srv.url, &dona);
-
-    let vault_id = new_id();
-    let vk = VaultKey::generate().unwrap();
-    let snap = SnapSpec {
-        vault_id,
-        owner_user_id: dona.id,
-        owner_signer: &dona.keys,
-        roster: Some(vec![dona.roster_entry(VaultRole::Owner)]),
-        roster_version: 1,
-        roster_apps: vec![],
-        writer: (dona.id, &dona.keys),
-        grantor: (dona.id, &dona.keys),
-        recipient: (dona.id, &dona.keys),
-        vk: &vk,
-        key_version: 1,
-        revision: 2,
-        items: vec![],
-    };
-    srv.route("GET", &snapshot_path(vault_id), 200, snap.json());
     let invites_path = format!("/api/v1/vaults/{vault_id}/invites");
     srv.route("POST", &invites_path, 201, json!({}));
 
@@ -179,7 +180,9 @@ async fn ataque_servidor_nao_escala_o_papel_do_convite() {
         "GET",
         &invites_path,
         200,
-        json!({ "invites": [{ "email": membro.email, "role": "admin" }] }),
+        json!({ "invites": [{
+            "email": membro.email, "role": "admin", "accepted_at": "2026-11-26T12:00:00Z",
+        }] }),
     );
     srv.route("GET", "/api/v1/users/lookup", 200, membro.lookup_json());
     srv.route(
@@ -212,6 +215,46 @@ async fn ataque_servidor_nao_escala_o_papel_do_convite() {
         roster.find_member(membro.id).unwrap().role,
         VaultRole::Viewer,
         "a lista assinada pela dona recebeu o papel escalado pelo servidor"
+    );
+}
+
+/// Sem o aceite da pessoa (link do e-mail), `member confirm` para antes de pedir os 4 caracteres
+/// e não manda nada ao servidor, que também recusaria.
+#[tokio::test(flavor = "multi_thread")]
+async fn confirmar_sem_o_aceite_do_convite_para_antes_de_enviar() {
+    let (srv, dona, home, sess, vault_id) = cofre_so_da_dona("membro-sem-aceite").await;
+    let membro = Persona::new("membro@ficticio.local");
+    srv.route("GET", "/api/v1/users/lookup", 200, membro.lookup_json());
+    let members_path = rotas_do_confirm(
+        &srv,
+        vault_id,
+        &dona,
+        json!({ "email": membro.email, "role": "viewer", "accepted_at": null }),
+    );
+
+    let run = coffre(
+        &[
+            "member",
+            "confirm",
+            &vault_id.to_string(),
+            &membro.email,
+            "--papel",
+            "viewer",
+        ],
+        Some(&format!("{}\n", last4(&membro.keys.fingerprint()))),
+        &sess,
+        &home,
+    )
+    .await;
+    assert!(!run.ok, "confirmou sem o aceite do convite");
+    assert!(
+        run.stderr.contains("ainda não aceitou o convite"),
+        "a mensagem precisa dizer o que falta: {}",
+        run.stderr
+    );
+    assert!(
+        srv.posts_to(&members_path).is_empty(),
+        "a CLI mandou a confirmação mesmo sem o aceite"
     );
 }
 
@@ -440,22 +483,13 @@ async fn somente_a_dona_altera_a_lista_assinada() {
     let vault_id = new_id();
     let vk = VaultKey::generate().unwrap();
     let snap = SnapSpec {
-        vault_id,
-        owner_user_id: dona.id,
-        owner_signer: &dona.keys,
         roster: Some(vec![
             dona.roster_entry(VaultRole::Owner),
             admin.roster_entry(VaultRole::Admin),
         ]),
         roster_version: 2,
-        roster_apps: vec![],
-        writer: (dona.id, &dona.keys),
-        grantor: (dona.id, &dona.keys),
         recipient: (admin.id, &admin.keys),
-        vk: &vk,
-        key_version: 1,
-        revision: 2,
-        items: vec![],
+        ..SnapSpec::da_dona(vault_id, &dona, &vk)
     };
     srv.route("GET", &snapshot_path(vault_id), 200, snap.json());
     srv.route("GET", "/api/v1/users/lookup", 200, novo.lookup_json());

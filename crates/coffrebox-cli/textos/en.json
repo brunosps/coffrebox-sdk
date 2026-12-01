@@ -1,0 +1,555 @@
+{
+  "saida": {
+    "recusada": "Output refused: standard output is not a terminal and the value would go to another program or file. Use `coffre run --vault <vault> -- <command>` or pass `--reveal` to allow plaintext output.",
+    "aviso": "WARNING: printing secrets in PLAINTEXT to standard output. Avoid redirecting to unencrypted files."
+  },
+  "erro": {
+    "prompt": "failed to read input with echo disabled"
+  },
+  "prompt": {
+    "valor": "Value for {chave}: ",
+    "definir_senha": "Set your master password: ",
+    "codigo_email": "Code from the email: ",
+    "codigo_app_seis": "6-digit code shown in the app: ",
+    "codigo_recuperacao": "Recovery code (Enter to do this later): ",
+    "email": "Email: ",
+    "senha": "Master password: ",
+    "codigo_app": "Authenticator app code: ",
+    "codigo_novo": "6-digit code from the NEW device: ",
+    "senha_atual": "Current master password: ",
+    "senha_nova": "New master password: ",
+    "repetir_senha": "Repeat the new master password: ",
+    "confirmar_senha": "Change the master password now? Type \"yes\" to confirm: ",
+    "confirmar_fingerprint": "Enter the last 4 hexadecimal characters to confirm: ",
+    "confiar": "Only continue if the owner confirmed the new fingerprint through another channel.\nEnter the last 4 characters of the RECEIVED fingerprint to trust it: "
+  },
+  "sessao": {
+    "enc_sk": "invalid enc_sk in session",
+    "sign_seed": "invalid sign_seed in session",
+    "sem_caminho": "Could not determine where to store the session and trust state. Set HOME, XDG_CONFIG_HOME or COFFREBOX_SESSION_FILE.",
+    "serializar": "failed to serialize session",
+    "sem_chaveiro": "Warning: system keychain unavailable; session saved to {caminho} with 0600 permissions.",
+    "chaveiro_invalido": "invalid session in system keychain",
+    "ausente": "No active session found. Run `coffre login` or `coffre signup`.",
+    "corrompida": "corrupted session file",
+    "caminho_arquivo": "Set HOME, XDG_CONFIG_HOME or COFFREBOX_SESSION_FILE to a file path."
+  },
+  "senha": {
+    "curta": "Use at least 12 characters.",
+    "comum": "This master password is common; four random words are stronger.",
+    "pessoal": "Do not use your name or email in the master password.",
+    "repetida": "Avoid repeating the same character.",
+    "fraca": "Weak master password. {motivos}",
+    "diferentes": "The two new master passwords do not match. Nothing was changed.",
+    "nova_fraca": "Weak new master password. {motivos}",
+    "irrecuperavel": "Nobody can recover the master password, including the server administrator.",
+    "guardar": "Save the new one somewhere safe before continuing.",
+    "cancelada": "Change cancelled. The master password is unchanged.",
+    "igual": "The new master password is the same as the current one. Nothing was changed.",
+    "falha_trocar": "Failed to change the master password",
+    "trocada": "Master password changed. This session remains open.",
+    "outras_sessoes": "Other sessions ended: {outras}. Sign in again on other devices with the new master password.",
+    "confirmacao": "yes"
+  },
+  "cadastro": {
+    "interrompido": "Signup interrupted: no code entered.",
+    "seis_digitos": "Enter the 6-digit code from the email.",
+    "falha": "Signup failed: {mensagem}",
+    "sem_token": "the server did not return the token to enable the authenticator app",
+    "criada": "Account created for {email}."
+  },
+  "conta": {
+    "fingerprint": "Fingerprint: {fingerprint}",
+    "falha_segredo": "Failed to rotate the account secret",
+    "segredo_trocado": "Account secret rotated on the server. The master password, vaults and this session remain unchanged."
+  },
+  "api": {
+    "http": "HTTP {status}: {txt}",
+    "sem_access_token": "missing access_token",
+    "sem_keyset": "missing encrypted_keyset",
+    "sem_enc_public_key": "missing enc_public_key",
+    "sem_sign_public_key": "missing sign_public_key",
+    "falha_dica": "{falha} (HTTP {status}). {msg} {dica}",
+    "falha": "{falha} (HTTP {status}). {msg}"
+  },
+  "email": {
+    "reenviado": "We sent another code to {email}.",
+    "enviado": "We sent a 6-digit code to {email}.",
+    "esperando": "Waiting {espera} s before requesting another code…",
+    "recente": "We recently sent a code to {email}; use that one.",
+    "ultimo": "{mensagem} Use the latest code sent to your email.",
+    "falha": "Could not send the code: {mensagem}",
+    "tente_depois": "Could not send another code now. Try again in a few minutes."
+  },
+  "autenticador": {
+    "preparar": "Failed to set up the authenticator app (HTTP {status}).",
+    "ligar": "Enable the authenticator app (required to sign in to Coffrebox):",
+    "codigo_invalido": "The code does not match (HTTP {status}): {txt}",
+    "sem_segredo": "missing secret",
+    "passo_um": "  1. In your phone's authenticator app, add an account by entering this key:",
+    "chave": "Authenticator app key: {segredo}",
+    "passo_dois": "  2. Or open this address on a device with the app: {uri}",
+    "sem_token": "missing authenticator setup token",
+    "preparar_novo": "Failed to set up the new device",
+    "ligar_novo": "Enable the authenticator app on the new device:",
+    "atual_valido": "The current device remains valid until you confirm the new one.",
+    "trocado": "Authenticator app changed. The old device no longer generates valid codes.",
+    "confirmar_novo": "Failed to confirm the new device",
+    "relogio": "The code does not match. Check the device's clock and try again.",
+    "nao_confirmado": "New device not confirmed; the current one remains valid. Run the command again."
+  },
+  "codigos": {
+    "guardar": "Recovery codes. Print or write them down and keep them away from your phone:",
+    "uso": "Each code replaces the app code once (`coffre login --recovery-code`).",
+    "nao_reaparecem": "They will not be shown again.",
+    "falha_conferir": "Could not check the code: {mensagem}",
+    "dica": "Your vaults stay locked until you check the list: `coffre account check-codes`.",
+    "explicacao": "To open your vaults, enter one of the codes: this checks that you saved the list.",
+    "conferidos": "List checked. Your vaults are open.",
+    "ja_conferidos": "No list to check: your vaults are already open.",
+    "outra_lista": "There was no list to check: another device already checked this list or generated and checked a newer one. If there is a newer list, use that one.",
+    "fora_da_lista": "This code is not on the list. Check the file or paper and enter it again.",
+    "pendente": "Your recovery codes still need to be checked.",
+    "poucos": "Warning: recovery codes remaining: {n}. Generate new ones with `coffre account new-codes`.",
+    "falha_consultar": "Failed to fetch recovery codes",
+    "restantes": "Recovery codes remaining: {restantes}.",
+    "gerar_novos": "Generate new codes with `coffre account new-codes`.",
+    "falha_gerar": "Failed to generate recovery codes",
+    "anteriores": "The previous codes are no longer valid.",
+    "nao_conferidos": "Recovery code list not checked.",
+    "usado": "You used a recovery code: generate new codes with `coffre account new-codes`.",
+    "erro_dica": "{e} {dica}"
+  },
+  "login": {
+    "servidor": "Pass --server URL or set COFFREBOX_URL.",
+    "prelogin": "Failed to fetch login parameters ({status}).",
+    "sem_app": "This account does not have the authenticator app enabled yet.",
+    "falha": "Authentication failed (HTTP {status}). {msg}",
+    "decifrar": "Failed to decrypt your local keypair",
+    "autenticada": "Authenticated session for {email}.",
+    "encerrada": "Signed out.",
+    "outra_conta": "The server returned a different account for {email}; nothing was sent."
+  },
+  "vault": {
+    "falha_listar": "Failed to list vaults",
+    "nao_encontrado": "Vault '{name_or_id}' not found.",
+    "falha_snapshot": "Failed to fetch vault snapshot (HTTP {status}).",
+    "falha_criar": "Failed to create vault (HTTP {st}): {txt}",
+    "criado": "Vault '{nome}' created ({vault_id}).",
+    "falha_remover": "Failed to delete vault (HTTP {status}).",
+    "removido": "Vault {vault_id} deleted.",
+    "linha": "{id}\t{nome}\t{tipo}\trole={papel}\trev={revisao}\tkv={versao_chave}"
+  },
+  "confianca": {
+    "primeiro_acesso": "First access to shared vault {vault_id} on this device: the owner's key was pinned.",
+    "fingerprint_dono": "  Owner fingerprint: {fingerprint}",
+    "conferir": "  Check these digits with the owner through another channel.",
+    "rollback": "ALERT: the server returned vault {vault_id} at an older revision than already seen on this device (possible rollback). Nothing was read or written.",
+    "criptografia": "ALERT: vault {vault_id} failed cryptographic verification: {other}",
+    "mesma_chave": "Nothing to confirm: the owner key of vault {vault_id} is the same one already pinned ({fingerprint}).",
+    "chave_mudou": "ALERT: the owner key of vault {vault_id} changed.",
+    "fixada": "  Pinned fingerprint:   {pinned}",
+    "recebida": "  Received fingerprint: {presented}",
+    "nao_confere": "The last 4 characters do not match. Nothing was changed.",
+    "nova_chave": "New owner key pinned for vault {vault_id}: {presented}",
+    "somente_dono": "Only the vault owner can {acao}: the member and application roster is signed by the owner's key.",
+    "ler": "failed to read {caminho}",
+    "corrompida": "corrupted trust state at {caminho}",
+    "invalida": "invalid trust state at {caminho}",
+    "serializar": "failed to serialize trust state",
+    "gravar": "failed to write {caminho}",
+    "chave_mudou_dica": "ALERT: the owner key of vault {vault_id} changed.\n  Pinned fingerprint:   {pinned}\n  Received fingerprint: {presented}\nNothing was read or written. Confirm the change with the owner through another channel; if legitimate, run `coffre vault trust {vault_id}`."
+  },
+  "item": {
+    "falha_gravar": "Failed to write item (HTTP {st}): {txt}",
+    "gravado": "Secret '{chave}' written (v{next_ver}).",
+    "nao_encontrado": "Secret '{chave}' not found.",
+    "falha_remover": "Failed to delete secret (HTTP {status}).",
+    "removido": "Secret '{chave}' deleted.",
+    "falha_historico": "Failed to fetch history (HTTP {status}).",
+    "invalido": "invalid",
+    "chave_anterior": "previous key",
+    "verificado": "verified"
+  },
+  "acao": {
+    "registrar_apps": "register applications",
+    "girar_chave": "rotate the vault key",
+    "revogar_apps": "revoke applications",
+    "convidar": "invite people",
+    "confirmar": "confirm members",
+    "remover": "remove members"
+  },
+  "app": {
+    "falha_registrar": "Failed to register application (HTTP {st}): {txt}",
+    "criada": "Application '{nome}' created ({app_id}). Save the application credential now — it will not be shown again:",
+    "falha_listar": "Failed to list applications (HTTP {status}).",
+    "nao_assinada": "Warning: application {aid} appears active on the server but is not in the owner's signed roster and will not receive the new key. If legitimate, recreate it with `coffre app create`.",
+    "nao_encontrada": "Active application '{nome_ou_id}' not found.",
+    "falha_revogar": "Failed to revoke application (HTTP {st}): {txt}",
+    "revogada": "revoked",
+    "modo_falhou": "Application mode failed: {e}",
+    "ativa": "active",
+    "erros_sdk": {
+      "COFFREBOX_NOT_FOUND": "The requested secret does not exist in the vault.",
+      "COFFREBOX_REVOKED": "Application access was revoked or was not authorized by the server.",
+      "COFFREBOX_OFFLINE": "The server is unreachable and no offline cache is available.",
+      "COFFREBOX_TAMPERED": "Snapshot integrity verification failed. Nothing was used.",
+      "COFFREBOX_STALE_CACHE": "The server is unreachable and the encrypted cache is too old.",
+      "COFFREBOX_INVALID_CONFIG": "Invalid configuration. Check COFFREBOX_URL and COFFREBOX_TOKEN, and check the permissions on COFFREBOX_CACHE_DIR.",
+      "desconhecido": "The SDK returned an unknown error ({codigo})."
+    }
+  },
+  "membro": {
+    "falha_convidar": "Failed to send invitation (HTTP {st}): {txt}",
+    "convidado": "Invitation registered for {email} with role '{papel}'. Confirm with `coffre member confirm` after signup.",
+    "conta_ausente": "Account '{email}' not found.",
+    "ja_dono": "You already own this vault.",
+    "fingerprint_divergente": "ALERT: the fingerprint reported by the server ({server_fp}) does not match the provided keys. Use the fingerprint calculated below.",
+    "papel_ausente": "The invitation role for {email} was not recorded on this device. Pass --role viewer|editor|admin.",
+    "nao_aceito": "{email} has not accepted the invitation yet. Ask them to open the link in the invitation email and sign in, then run this command again.",
+    "papel_divergente": "Warning: the server reports role '{sr}' for this invitation; using role '{papel}' chosen on this device.",
+    "email": "Member: {email}",
+    "papel": "Role:  {papel}",
+    "fingerprint": "Fingerprint (calculated locally):",
+    "fingerprint_invalido": "The last 4 characters do not match the fingerprint. Operation cancelled.",
+    "falha_confirmar": "Failed to confirm member (HTTP {st}): {txt}",
+    "confirmado": "Member {email} confirmed with role '{papel}'.",
+    "nao_encontrado": "Active member '{email}' not found in the vault.",
+    "nao_assinado": "Member '{email}' is not in the vault owner's signed roster.",
+    "removendo": "Removing {email} (fingerprint in signed roster: {fingerprint}).",
+    "falha_remover": "Failed to remove member (HTTP {st}): {txt}",
+    "removido": "Member {email} removed and vault key rotated to v{versao}."
+  },
+  "execucao": {
+    "vault": "Pass --vault NAME_OR_ID (or set COFFREBOX_TOKEN).",
+    "vazio": "Empty command",
+    "falha": "Failed to execute '{prog}'"
+  },
+  "ajuda": {
+    "about": "Coffrebox — The server stores it. Only you can open it.",
+    "long_about": "Coffrebox — The server stores it. Only you can open it.",
+    "args": {
+      "lang": "CLI language (pt-BR or en); without this flag use LC_ALL, LC_MESSAGES or LANG",
+      "help": "Show help",
+      "version": "Show version"
+    },
+    "signup": {
+      "about": "Create an account and enable the required authenticator app",
+      "long_about": "Create an account with keys generated on this device and enable the authenticator app, required to sign in. The master password never goes to the server.",
+      "args": {
+        "server": "Server URL",
+        "email": "Email address",
+        "nome": "Name",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "login": {
+      "about": "Sign in with email, master password and authenticator app code",
+      "long_about": "Sign in with email, master password and authenticator app code. The master password never goes to the server.",
+      "args": {
+        "server": "Server URL",
+        "email": "Email address",
+        "totp": "6-digit authenticator app code; prompt if omitted",
+        "recuperacao": "Recovery code instead of the app code (single use)",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "logout": {
+      "about": "End the current session and clear local credentials",
+      "long_about": "End the current session and clear local credentials",
+      "args": {
+        "todas": "Also end sessions on other devices",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "account": {
+      "about": "Account and security: recovery codes, authenticator app and master password",
+      "long_about": "Account and security: recovery codes, authenticator app and master password",
+      "args": {
+        "help": "Show help",
+        "version": "Show version"
+      },
+      "codes": {
+        "about": "Show how many recovery codes remain",
+        "long_about": "Show how many recovery codes remain",
+        "args": {
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "check-codes": {
+        "about": "Check a code from the list without consuming it; vaults stay locked until then",
+        "long_about": "Check the recovery code list by entering one code without consuming it. Vaults stay locked on all devices until the list is checked. Read the code from stdin, never from an argument that would remain in shell history.",
+        "args": {
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "new-codes": {
+        "about": "Generate 10 new recovery codes and invalidate the old ones",
+        "long_about": "Generate 10 new recovery codes and invalidate the old ones",
+        "args": {
+          "totp": "6-digit authenticator app code; prompt if omitted",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "change-authenticator": {
+        "about": "Move the authenticator app to another device",
+        "long_about": "Move the authenticator app to another device",
+        "args": {
+          "totp": "6-digit authenticator app code; prompt if omitted",
+          "recuperacao": "Recovery code instead of the app code (single use)",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "rotate-secret": {
+        "about": "Rotate the account secret on the server; master password and vaults stay unchanged",
+        "long_about": "Rotate the account secret on the server; master password and vaults stay unchanged",
+        "args": {
+          "totp": "6-digit authenticator app code; prompt if omitted",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "change-password": {
+        "about": "Change the master password and end the account’s other sessions",
+        "long_about": "Change the master password and end the account’s other sessions",
+        "args": {
+          "totp": "6-digit authenticator app code; prompt if omitted",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      }
+    },
+    "vault": {
+      "about": "Manage vaults (create, ls, rm, trust)",
+      "long_about": "Manage vaults (create, ls, rm, trust)",
+      "args": {
+        "help": "Show help",
+        "version": "Show version"
+      },
+      "create": {
+        "about": "Create a vault",
+        "long_about": "Create a vault",
+        "args": {
+          "nome": "Name",
+          "tipo": "Vault type",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "ls": {
+        "about": "List vaults",
+        "long_about": "List vaults",
+        "args": {
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "rm": {
+        "about": "Delete a vault",
+        "long_about": "Delete a vault",
+        "args": {
+          "vault": "Vault name or ID",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "trust": {
+        "about": "Confirm the new owner key after checking it through another channel",
+        "long_about": "Confirm the new owner key after checking it through another channel",
+        "args": {
+          "vault": "Vault name or ID",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      }
+    },
+    "set": {
+      "about": "Write or update a secret; read its value only from stdin or a prompt without echo",
+      "long_about": "Write or update a secret; read its value only from stdin or a prompt without echo",
+      "args": {
+        "vault": "Vault name or ID",
+        "chave": "Secret key name",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "get": {
+      "about": "Read a secret; outside a terminal require --reveal or exit with code 77",
+      "long_about": "Read a secret; outside a terminal require --reveal or exit with code 77",
+      "args": {
+        "vault": "Vault name or ID",
+        "chave": "Secret key name",
+        "reveal": "Allow plaintext output to another program or file",
+        "help": "Show help",
+        "version": "Show version"
+      },
+      "after_help": "$(coffre get …) requires --reveal. To run a program with secrets, use coffre run --vault <vault> -- <command>."
+    },
+    "ls": {
+      "about": "List the keys in a vault",
+      "long_about": "List the keys in a vault",
+      "args": {
+        "vault": "Vault name or ID",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "rm": {
+      "about": "Delete an item from a vault",
+      "long_about": "Delete an item from a vault",
+      "args": {
+        "vault": "Vault name or ID",
+        "chave": "Secret key name",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "history": {
+      "about": "Show a key’s encrypted history (up to 20 versions)",
+      "long_about": "Show a key’s encrypted history (up to 20 versions)",
+      "args": {
+        "vault": "Vault name or ID",
+        "chave": "Secret key name",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "app": {
+      "about": "Manage applications linked to a vault",
+      "long_about": "Manage applications linked to a vault",
+      "args": {
+        "help": "Show help",
+        "version": "Show version"
+      },
+      "create": {
+        "about": "Create an application and show its application credential once",
+        "long_about": "Create an application and show its application credential once",
+        "args": {
+          "nome": "Name",
+          "vault": "Vault name or ID",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "ls": {
+        "about": "List applications",
+        "long_about": "List applications",
+        "args": {
+          "vault": "Vault name or ID",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "revoke": {
+        "about": "Revoke an application and rotate the vault key",
+        "long_about": "Revoke an application and rotate the vault key",
+        "args": {
+          "nome": "Application name or ID",
+          "vault": "Vault name or ID",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      }
+    },
+    "member": {
+      "about": "Manage people in a shared vault",
+      "long_about": "Manage people in a shared vault",
+      "args": {
+        "help": "Show help",
+        "version": "Show version"
+      },
+      "invite": {
+        "about": "Invite a person to the vault",
+        "long_about": "Invite a person to the vault",
+        "args": {
+          "vault": "Vault name or ID",
+          "email": "Email address",
+          "papel": "Member role",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "confirm": {
+        "about": "Confirm a member after they accept the invitation",
+        "long_about": "Confirm a member after they accept the invitation",
+        "args": {
+          "vault": "Vault name or ID",
+          "email": "Email address",
+          "papel": "Member role; if omitted use the invitation role saved on this device",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "rm": {
+        "about": "Remove a member and rotate the vault key",
+        "long_about": "Remove a member and rotate the vault key",
+        "args": {
+          "vault": "Vault name or ID",
+          "email": "Email address",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      }
+    },
+    "run": {
+      "about": "Run a child process with secrets in its environment",
+      "long_about": "Run a child process with secrets in its environment",
+      "args": {
+        "vault": "Vault name or ID",
+        "comando": "Program and arguments to receive the secrets",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "env": {
+      "about": "Print secrets in plaintext (dotenv or JSON); outside a terminal require --reveal",
+      "long_about": "Print secrets in plaintext (dotenv or JSON); outside a terminal require --reveal",
+      "args": {
+        "vault": "Vault name or ID",
+        "formato": "Output format",
+        "reveal": "Allow plaintext output to another program or file",
+        "help": "Show help",
+        "version": "Show version"
+      },
+      "after_help": "eval \"$(coffre env)\" requires --reveal. To run a program with secrets, use coffre run --vault <vault> -- <command>. The plaintext warning remains on stderr."
+    },
+    "template": "{before-help}{about-with-newline}\nUsage: {usage}\n\n{all-args}{after-help}"
+  },
+  "titulos": {
+    "uso": "Usage:",
+    "comandos": "Commands",
+    "argumentos": "Arguments",
+    "opcoes": "Options",
+    "valores": "possible values: {valores}",
+    "padrao": "default: {valor}",
+    "valor_subcomando": "COMMAND"
+  },
+  "aviso": {
+    "alias": "warning: \"{antigo}\" is deprecated; use \"{novo}\"."
+  },
+  "erros": {
+    "execucao": "error: {erro}",
+    "desconhecido": "unknown argument: {argumento}",
+    "valor": "invalid value \"{valor}\" for {argumento}",
+    "subcomando": "unrecognized subcommand: {subcomando}",
+    "obrigatorio": "missing required arguments: {argumento}",
+    "sem_subcomando": "{subcomando} requires a subcommand",
+    "conflito": "{argumento} cannot be used with {anterior}",
+    "repetido": "{argumento} cannot be used multiple times",
+    "validacao": "invalid value \"{valor}\" for {argumento}",
+    "muitos_valores": "unexpected value \"{valor}\" for {argumento}; no more values were expected",
+    "numero_valores": "{argumento} requires {esperado} values; received {atual}",
+    "sugestao": "Did you mean {sugestao}?",
+    "valores": "Valid values: {valores}",
+    "subcomandos": "Valid subcommands: {subcomandos}",
+    "dica": "For more information, try '--help'.",
+    "formato": "{prefixo}\n\n{uso}\n\n{dica}\n"
+  }
+}

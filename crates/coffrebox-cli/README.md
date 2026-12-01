@@ -9,7 +9,7 @@ secrets vault: the server stores your secrets but can never read them.
   master password is typed here and never leaves your computer: only a key derived from it goes to
   the server.
 
-> **Beta (0.x).** Not externally audited yet. The CLI's messages are in Portuguese for now.
+> **Beta (0.x).** Not externally audited yet. The CLI supports English and Brazilian Portuguese.
 
 ## Install
 
@@ -37,6 +37,33 @@ the program, which only receives the secrets. On Linux and macOS the program rep
 the same process, so it gets signals directly and its exit code is the CLI's exit code.
 
 Full guide: <https://coffrebox.net/docs/en/cli>.
+
+## Language and command names
+
+Use `coffre --lang en --help` or `coffre --lang pt-BR --help`. Without `--lang`, the CLI reads
+`LC_ALL`, then `LC_MESSAGES`, then `LANG`, skipping empty variables. Portuguese locales use pt-BR;
+other locales, `C`, `POSIX`, and an environment with no nonempty locale use English.
+
+```sh
+coffre logout --all
+coffre vault create "Payments API" --type personal
+coffre account codes
+coffre account check-codes
+coffre account new-codes
+coffre account change-authenticator --recovery-code CODE
+coffre account rotate-secret
+coffre account change-password
+coffre vault trust "Payments API"
+coffre member invite "Payments API" person@example.com --role viewer
+coffre env --vault "Payments API" --format json --reveal
+```
+
+Version 0.2.x accepts the old Portuguese names as hidden aliases and warns on stderr. See the
+[0.2.0 changelog](CHANGELOG.md) for the full rename table.
+
+`get` and `env` refuse plaintext output outside a terminal with exit code **77** unless you pass
+`--reveal`. This includes `$(coffre get …)` and `eval "$(coffre env)"`. To give secrets to a program,
+use `coffre run --vault <vault> -- <command>`. JSON and dotenv output keep their existing formats.
 
 ## License
 

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{Method, StatusCode, Uri};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use coffrebox_core::encoding::{b64url_encode, random_uuid_v4};
 use coffrebox_core::item::{ItemPayload, encrypt_item};
@@ -34,6 +34,7 @@ pub struct Captured {
     pub method: String,
     pub path: String,
     pub body: Value,
+    pub accept_language: Option<String>,
 }
 
 #[derive(Default)]
@@ -86,7 +87,13 @@ impl FakeServer {
     }
 }
 
-async fn handle(State(state): State<Shared>, method: Method, uri: Uri, body: Bytes) -> Response {
+async fn handle(
+    State(state): State<Shared>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let path = uri.path().to_string();
     let body_json = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let mut guard = state.lock().unwrap();
@@ -94,6 +101,10 @@ async fn handle(State(state): State<Shared>, method: Method, uri: Uri, body: Byt
         method: method.to_string(),
         path: path.clone(),
         body: body_json,
+        accept_language: headers
+            .get("accept-language")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string),
     });
     match guard.routes.get(&(method.to_string(), path)) {
         Some((status, value)) => (
@@ -179,6 +190,9 @@ pub async fn coffre(args: &[&str], stdin: Option<&str>, session: &Path, home: &P
 
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_coffre"));
     cmd.args(args)
+        .env("LANG", "pt_BR.UTF-8")
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
         .env("COFFREBOX_NO_KEYRING", "1")
         .env("COFFREBOX_SESSION_FILE", session)
         .env("HOME", home)
@@ -226,7 +240,27 @@ pub struct SnapSpec<'a> {
     pub items: Vec<(Uuid, u32, &'a str, &'a str)>,
 }
 
-impl SnapSpec<'_> {
+impl<'a> SnapSpec<'a> {
+    /// Cofre só da `dona`, que assina, grava, concede e recebe: lista assinada só com ela, chave 1,
+    /// revisão 2 e sem itens. Cada teste muda o que precisa com `..SnapSpec::da_dona(...)`.
+    pub fn da_dona(vault_id: Uuid, dona: &'a Persona, vk: &'a VaultKey) -> Self {
+        SnapSpec {
+            vault_id,
+            owner_user_id: dona.id,
+            owner_signer: &dona.keys,
+            roster: Some(vec![dona.roster_entry(VaultRole::Owner)]),
+            roster_version: 1,
+            roster_apps: vec![],
+            writer: (dona.id, &dona.keys),
+            grantor: (dona.id, &dona.keys),
+            recipient: (dona.id, &dona.keys),
+            vk,
+            key_version: 1,
+            revision: 2,
+            items: vec![],
+        }
+    }
+
     pub fn build(&self) -> EncryptedSnapshot {
         let (encrypted_meta, meta_sha) = encrypt_vault_meta(
             self.vk,

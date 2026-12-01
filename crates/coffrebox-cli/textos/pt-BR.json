@@ -1,0 +1,555 @@
+{
+  "saida": {
+    "recusada": "Saída recusada: a saída padrão não é um terminal e o valor iria para outro programa ou arquivo. Use `coffre run --vault <cofre> -- <comando>` ou passe `--reveal` para permitir a saída em claro.",
+    "aviso": "AVISO: imprimindo segredos em TEXTO CLARO na saída padrão. Evite redirecionar para arquivos sem cifragem."
+  },
+  "erro": {
+    "prompt": "falha ao ler prompt sem eco"
+  },
+  "prompt": {
+    "valor": "Valor para {chave}: ",
+    "definir_senha": "Defina sua senha mestra: ",
+    "codigo_email": "Código que chegou no e-mail: ",
+    "codigo_app_seis": "Código de 6 dígitos que apareceu no app: ",
+    "codigo_recuperacao": "Código de recuperação (Enter deixa para depois): ",
+    "email": "E-mail: ",
+    "senha": "Senha mestra: ",
+    "codigo_app": "Código do app autenticador: ",
+    "codigo_novo": "Código de 6 dígitos do aparelho NOVO: ",
+    "senha_atual": "Senha mestra atual: ",
+    "senha_nova": "Senha mestra nova: ",
+    "repetir_senha": "Repita a senha mestra nova: ",
+    "confirmar_senha": "Trocar a senha mestra agora? Digite \"sim\" para confirmar: ",
+    "confirmar_fingerprint": "Digite os 4 últimos caracteres hexadecimais para confirmar: ",
+    "confiar": "Só continue se o dono confirmou a nova impressão digital por outro canal.\nDigite os 4 últimos caracteres da impressão digital RECEBIDA para confiar nela: "
+  },
+  "sessao": {
+    "enc_sk": "enc_sk inválida na sessão",
+    "sign_seed": "sign_seed inválida na sessão",
+    "sem_caminho": "Não foi possível determinar onde guardar a sessão e o estado de confiança. Defina HOME, XDG_CONFIG_HOME ou COFFREBOX_SESSION_FILE.",
+    "serializar": "falha ao serializar sessão",
+    "sem_chaveiro": "Aviso: chaveiro do sistema indisponível; sessão salva em {caminho} com permissão 0600.",
+    "chaveiro_invalido": "sessão inválida no chaveiro do sistema",
+    "ausente": "Nenhuma sessão ativa encontrada. Execute `coffre login` ou `coffre signup`.",
+    "corrompida": "arquivo de sessão corrompido",
+    "caminho_arquivo": "Defina HOME, XDG_CONFIG_HOME ou COFFREBOX_SESSION_FILE com um caminho de arquivo."
+  },
+  "senha": {
+    "curta": "Use pelo menos 12 caracteres.",
+    "comum": "Essa é uma senha comum; quatro palavras aleatórias são mais fortes.",
+    "pessoal": "Não use seu nome nem seu e-mail na senha mestra.",
+    "repetida": "Evite repetir o mesmo caractere.",
+    "fraca": "Senha mestra fraca. {motivos}",
+    "diferentes": "As duas senhas novas não são iguais. Nada foi trocado.",
+    "nova_fraca": "Senha mestra nova fraca. {motivos}",
+    "irrecuperavel": "Ninguém consegue recuperar a senha mestra, nem o administrador do servidor.",
+    "guardar": "Guarde a nova num lugar seguro antes de continuar.",
+    "cancelada": "Troca cancelada. A senha mestra continua a mesma.",
+    "igual": "A senha nova é igual à atual. Nada foi trocado.",
+    "falha_trocar": "Falha ao trocar a senha mestra",
+    "trocada": "Senha mestra trocada. Esta sessão continua aberta.",
+    "outras_sessoes": "Outras sessões encerradas: {outras}. Nos outros aparelhos, entre de novo com a senha nova.",
+    "confirmacao": "sim"
+  },
+  "cadastro": {
+    "interrompido": "Cadastro interrompido: nenhum código digitado.",
+    "seis_digitos": "Digite os 6 dígitos do código que chegou no e-mail.",
+    "falha": "Falha no cadastro: {mensagem}",
+    "sem_token": "o servidor não devolveu o token para ligar o app autenticador",
+    "criada": "Conta criada para {email}."
+  },
+  "conta": {
+    "fingerprint": "Impressão digital: {fingerprint}",
+    "falha_segredo": "Falha ao trocar o segredo da conta",
+    "segredo_trocado": "Segredo da conta trocado no servidor. A senha mestra, os cofres e esta sessão continuam iguais."
+  },
+  "api": {
+    "http": "HTTP {status}: {txt}",
+    "sem_access_token": "access_token ausente",
+    "sem_keyset": "encrypted_keyset ausente",
+    "sem_enc_public_key": "enc_public_key ausente",
+    "sem_sign_public_key": "sign_public_key ausente",
+    "falha_dica": "{falha} (HTTP {status}). {msg} {dica}",
+    "falha": "{falha} (HTTP {status}). {msg}"
+  },
+  "email": {
+    "reenviado": "Mandamos outro código para {email}.",
+    "enviado": "Mandamos um código de 6 dígitos para {email}.",
+    "esperando": "Esperando {espera} s para pedir outro código…",
+    "recente": "Já mandamos um código para {email} há pouco; use esse.",
+    "ultimo": "{mensagem} Use o último código que chegou no e-mail.",
+    "falha": "Não deu para mandar o código: {mensagem}",
+    "tente_depois": "Não deu para mandar outro código agora. Tente de novo em alguns minutos."
+  },
+  "autenticador": {
+    "preparar": "Falha ao preparar o app autenticador (HTTP {status}).",
+    "ligar": "Ligue o app autenticador (obrigatório para entrar no Coffrebox):",
+    "codigo_invalido": "O código não confere (HTTP {status}): {txt}",
+    "sem_segredo": "segredo ausente",
+    "passo_um": "  1. No app autenticador do celular, adicione uma conta digitando esta chave:",
+    "chave": "Chave do app autenticador: {segredo}",
+    "passo_dois": "  2. Ou abra este endereço num aparelho que tenha o app: {uri}",
+    "sem_token": "token para ligar o autenticador ausente",
+    "preparar_novo": "Falha ao preparar o aparelho novo",
+    "ligar_novo": "Ligue o app autenticador no aparelho novo:",
+    "atual_valido": "O aparelho atual continua valendo até você confirmar o novo.",
+    "trocado": "App autenticador trocado. O aparelho antigo deixou de gerar códigos válidos.",
+    "confirmar_novo": "Falha ao confirmar o aparelho novo",
+    "relogio": "O código não confere. Confira o relógio do aparelho e tente de novo.",
+    "nao_confirmado": "Aparelho novo não confirmado; o atual continua valendo. Rode o comando de novo."
+  },
+  "codigos": {
+    "guardar": "Códigos de recuperação. Imprima ou anote e guarde longe do celular:",
+    "uso": "Cada código entra uma vez no lugar do código do app (`coffre login --recovery-code`).",
+    "nao_reaparecem": "Eles não aparecem de novo.",
+    "falha_conferir": "Não deu para conferir o código: {mensagem}",
+    "dica": "Os cofres ficam fechados até você conferir a lista: `coffre account check-codes`.",
+    "explicacao": "Para abrir os cofres, digite um dos códigos: é assim que conferimos que a lista ficou guardada.",
+    "conferidos": "Lista conferida. Seus cofres estão abertos.",
+    "ja_conferidos": "Não há lista por conferir: seus cofres já estão abertos.",
+    "outra_lista": "Não havia lista por conferir: outro aparelho já conferiu esta lista ou gerou e conferiu outra depois. Se existe uma lista mais nova, é ela que vale.",
+    "fora_da_lista": "Esse código não está na lista. Confira o arquivo ou o papel e digite de novo.",
+    "pendente": "Falta conferir seus códigos de recuperação.",
+    "poucos": "Aviso: restam {n} códigos de recuperação. Gere novos com `coffre account new-codes`.",
+    "falha_consultar": "Falha ao consultar os códigos de recuperação",
+    "restantes": "Restam {restantes} códigos de recuperação.",
+    "gerar_novos": "Gere códigos novos com `coffre account new-codes`.",
+    "falha_gerar": "Falha ao gerar códigos de recuperação",
+    "anteriores": "Os códigos anteriores deixaram de valer.",
+    "nao_conferidos": "Lista de códigos de recuperação não conferida.",
+    "usado": "Você usou um código de recuperação: gere códigos novos com `coffre account new-codes`.",
+    "erro_dica": "{e} {dica}"
+  },
+  "login": {
+    "servidor": "Informe --server URL ou defina COFFREBOX_URL.",
+    "prelogin": "Falha ao consultar parâmetros de login ({status}).",
+    "sem_app": "Esta conta ainda não tem o app autenticador ligado.",
+    "falha": "Falha de autenticação (HTTP {status}). {msg}",
+    "decifrar": "Falha ao decifrar seu par de chaves local",
+    "autenticada": "Sessão autenticada para {email}.",
+    "encerrada": "Sessão encerrada.",
+    "outra_conta": "O servidor respondeu com outra conta para {email}; nada foi enviado."
+  },
+  "vault": {
+    "falha_listar": "Erro ao listar vaults",
+    "nao_encontrado": "Vault '{name_or_id}' não encontrado.",
+    "falha_snapshot": "Falha ao obter snapshot do vault (HTTP {status}).",
+    "falha_criar": "Falha ao criar vault (HTTP {st}): {txt}",
+    "criado": "Vault '{nome}' criado ({vault_id}).",
+    "falha_remover": "Falha ao remover vault (HTTP {status}).",
+    "removido": "Vault {vault_id} removido.",
+    "linha": "{id}\t{nome}\t{tipo}\tpapel={papel}\trev={revisao}\tkv={versao_chave}"
+  },
+  "confianca": {
+    "primeiro_acesso": "Primeiro acesso ao vault compartilhado {vault_id} neste aparelho: a chave do dono foi fixada.",
+    "fingerprint_dono": "  Impressão digital do dono: {fingerprint}",
+    "conferir": "  Confira esses dígitos com o dono por outro canal.",
+    "rollback": "ALERTA: o servidor devolveu o vault {vault_id} numa versão mais antiga que a já vista neste aparelho (possível volta no tempo). Nada foi lido nem gravado.",
+    "criptografia": "ALERTA: o vault {vault_id} não passou na verificação criptográfica: {other}",
+    "mesma_chave": "Nada a confirmar: a chave do dono do vault {vault_id} é a mesma já fixada ({fingerprint}).",
+    "chave_mudou": "ALERTA: a chave do dono do vault {vault_id} mudou.",
+    "fixada": "  Impressão digital fixada:   {pinned}",
+    "recebida": "  Impressão digital recebida: {presented}",
+    "nao_confere": "Os 4 últimos caracteres não conferem. Nada foi alterado.",
+    "nova_chave": "Nova chave do dono fixada para o vault {vault_id}: {presented}",
+    "somente_dono": "Somente o dono do vault pode {acao}: a lista de membros e aplicações é assinada pela chave do dono.",
+    "ler": "falha ao ler {caminho}",
+    "corrompida": "estado de confiança corrompido em {caminho}",
+    "invalida": "estado de confiança inválido em {caminho}",
+    "serializar": "falha ao serializar estado de confiança",
+    "gravar": "falha ao gravar {caminho}",
+    "chave_mudou_dica": "ALERTA: a chave do dono do vault {vault_id} mudou.\n  Impressão digital fixada:   {pinned}\n  Impressão digital recebida: {presented}\nNada foi lido nem gravado. Confirme a troca com o dono por outro canal; se ela for legítima, rode `coffre vault trust {vault_id}`."
+  },
+  "item": {
+    "falha_gravar": "Falha ao gravar item (HTTP {st}): {txt}",
+    "gravado": "Segredo '{chave}' gravado (v{next_ver}).",
+    "nao_encontrado": "Segredo '{chave}' não encontrado.",
+    "falha_remover": "Falha ao remover segredo (HTTP {status}).",
+    "removido": "Segredo '{chave}' removido.",
+    "falha_historico": "Erro ao consultar histórico (HTTP {status}).",
+    "invalido": "inválido",
+    "chave_anterior": "chave anterior",
+    "verificado": "verificado"
+  },
+  "acao": {
+    "registrar_apps": "registrar aplicações",
+    "girar_chave": "girar a chave do vault",
+    "revogar_apps": "revogar aplicações",
+    "convidar": "convidar pessoas",
+    "confirmar": "confirmar membros",
+    "remover": "remover membros"
+  },
+  "app": {
+    "falha_registrar": "Falha ao registrar aplicação (HTTP {st}): {txt}",
+    "criada": "Aplicação '{nome}' criada ({app_id}). Guarde o token agora — ele não será mostrado novamente:",
+    "falha_listar": "Erro ao listar aplicações (HTTP {status}).",
+    "nao_assinada": "Aviso: a aplicação {aid} aparece ativa no servidor, mas não está na lista assinada pelo dono e não recebe a nova chave. Se ela for legítima, recrie-a com `coffre app create`.",
+    "nao_encontrada": "Aplicação ativa '{nome_ou_id}' não encontrada.",
+    "falha_revogar": "Falha ao revogar aplicação (HTTP {st}): {txt}",
+    "revogada": "revogada",
+    "modo_falhou": "Modo aplicação falhou: {e}",
+    "ativa": "ativa",
+    "erros_sdk": {
+      "COFFREBOX_NOT_FOUND": "O segredo solicitado não existe no cofre.",
+      "COFFREBOX_REVOKED": "O acesso da aplicação foi revogado ou não foi autorizado pelo servidor.",
+      "COFFREBOX_OFFLINE": "O servidor está inacessível e não há cache disponível para uso offline.",
+      "COFFREBOX_TAMPERED": "A verificação de integridade do snapshot falhou. Nada foi usado.",
+      "COFFREBOX_STALE_CACHE": "O servidor está inacessível e o cache cifrado está antigo demais.",
+      "COFFREBOX_INVALID_CONFIG": "Configuração inválida. Confira COFFREBOX_URL, COFFREBOX_TOKEN e as permissões de COFFREBOX_CACHE_DIR.",
+      "desconhecido": "O SDK retornou um erro desconhecido ({codigo})."
+    }
+  },
+  "membro": {
+    "falha_convidar": "Falha ao enviar convite (HTTP {st}): {txt}",
+    "convidado": "Convite registrado para {email} com papel '{papel}'. Confirme com `coffre member confirm` após o cadastro.",
+    "conta_ausente": "Conta '{email}' não encontrada.",
+    "ja_dono": "Você já é a dona ou o dono deste vault.",
+    "fingerprint_divergente": "ALERTA: a impressão digital informada pelo servidor ({server_fp}) não corresponde às chaves entregues. Vale a impressão digital calculada abaixo.",
+    "papel_ausente": "O papel do convite de {email} não foi registrado neste aparelho. Informe --role viewer|editor|admin.",
+    "nao_aceito": "{email} ainda não aceitou o convite. A pessoa abre o link do e-mail do convite e entra na conta; depois rode este comando de novo.",
+    "papel_divergente": "Aviso: o servidor informa o papel '{sr}' para este convite; vale o papel '{papel}' escolhido neste aparelho.",
+    "email": "Membro: {email}",
+    "papel": "Papel:  {papel}",
+    "fingerprint": "Impressão digital (calculada localmente):",
+    "fingerprint_invalido": "Os 4 últimos caracteres não conferem com a impressão digital. Operação cancelada.",
+    "falha_confirmar": "Falha ao confirmar membro (HTTP {st}): {txt}",
+    "confirmado": "Membro {email} confirmado com papel '{papel}'.",
+    "nao_encontrado": "Membro ativo '{email}' não encontrado no vault.",
+    "nao_assinado": "O membro '{email}' não consta da lista assinada pelo dono deste vault.",
+    "removendo": "Removendo {email} (impressão digital na lista assinada: {fingerprint}).",
+    "falha_remover": "Falha ao remover membro (HTTP {st}): {txt}",
+    "removido": "Membro {email} removido e chave do vault rotacionada para v{versao}."
+  },
+  "execucao": {
+    "vault": "Informe --vault NAME_OR_ID (ou defina COFFREBOX_TOKEN).",
+    "vazio": "Comando vazio",
+    "falha": "Falha ao executar '{prog}'"
+  },
+  "ajuda": {
+    "about": "Coffrebox — O servidor guarda. Só você abre.",
+    "long_about": "Coffrebox — O servidor guarda. Só você abre.",
+    "args": {
+      "lang": "Idioma da CLI (pt-BR ou en); sem a flag, usa LC_ALL, LC_MESSAGES ou LANG",
+      "help": "Mostra a ajuda",
+      "version": "Mostra a versão"
+    },
+    "signup": {
+      "about": "Cria uma conta e liga o app autenticador obrigatório",
+      "long_about": "Cria uma conta com chaves geradas neste aparelho e liga o app autenticador, obrigatório para entrar. A senha mestra nunca vai ao servidor.",
+      "args": {
+        "server": "Endereço do servidor",
+        "email": "Endereço de e-mail",
+        "nome": "Nome",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "login": {
+      "about": "Entra com e-mail, senha mestra e código do app autenticador",
+      "long_about": "Entra com e-mail, senha mestra e código do app autenticador. A senha mestra nunca vai ao servidor.",
+      "args": {
+        "server": "Endereço do servidor",
+        "email": "Endereço de e-mail",
+        "totp": "Código de 6 dígitos do app autenticador; sem ele, a CLI pergunta",
+        "recuperacao": "Código de recuperação, no lugar do código do app (vale uma vez)",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "logout": {
+      "about": "Encerra a sessão atual e limpa credenciais locais",
+      "long_about": "Encerra a sessão atual e limpa credenciais locais",
+      "args": {
+        "todas": "Encerra também as sessões dos outros aparelhos",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "account": {
+      "about": "Segurança da conta: códigos de recuperação, app autenticador e senha mestra",
+      "long_about": "Segurança da conta: códigos de recuperação, app autenticador e senha mestra",
+      "args": {
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      },
+      "codes": {
+        "about": "Mostra quantos códigos de recuperação ainda valem",
+        "long_about": "Mostra quantos códigos de recuperação ainda valem",
+        "args": {
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "check-codes": {
+        "about": "Confere um código da lista sem gastá-lo; até lá os cofres ficam fechados",
+        "long_about": "Confere a lista de códigos de recuperação digitando um deles, sem gastar o código. Até a conferência, os cofres ficam fechados em todos os aparelhos. O código é lido da entrada, nunca de um argumento que ficaria no histórico do shell.",
+        "args": {
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "new-codes": {
+        "about": "Gera 10 códigos de recuperação novos e invalida os antigos",
+        "long_about": "Gera 10 códigos de recuperação novos e invalida os antigos",
+        "args": {
+          "totp": "Código de 6 dígitos do app autenticador; sem ele, a CLI pergunta",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "change-authenticator": {
+        "about": "Passa o app autenticador para outro aparelho",
+        "long_about": "Passa o app autenticador para outro aparelho",
+        "args": {
+          "totp": "Código de 6 dígitos do app autenticador; sem ele, a CLI pergunta",
+          "recuperacao": "Código de recuperação, no lugar do código do app (vale uma vez)",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "rotate-secret": {
+        "about": "Troca o segredo da conta no servidor; senha mestra e cofres não mudam",
+        "long_about": "Troca o segredo da conta no servidor; senha mestra e cofres não mudam",
+        "args": {
+          "totp": "Código de 6 dígitos do app autenticador; sem ele, a CLI pergunta",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "change-password": {
+        "about": "Troca a senha mestra e encerra as outras sessões da conta",
+        "long_about": "Troca a senha mestra e encerra as outras sessões da conta",
+        "args": {
+          "totp": "Código de 6 dígitos do app autenticador; sem ele, a CLI pergunta",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      }
+    },
+    "vault": {
+      "about": "Gerencia cofres (create, ls, rm, trust)",
+      "long_about": "Gerencia cofres (create, ls, rm, trust)",
+      "args": {
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      },
+      "create": {
+        "about": "Cria um cofre",
+        "long_about": "Cria um cofre",
+        "args": {
+          "nome": "Nome",
+          "tipo": "Tipo de cofre",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "ls": {
+        "about": "Lista os cofres",
+        "long_about": "Lista os cofres",
+        "args": {
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "rm": {
+        "about": "Remove um cofre",
+        "long_about": "Remove um cofre",
+        "args": {
+          "vault": "Nome ou ID do cofre",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "trust": {
+        "about": "Confirma a nova chave do dono após conferir por outro canal",
+        "long_about": "Confirma a nova chave do dono após conferir por outro canal",
+        "args": {
+          "vault": "Nome ou ID do cofre",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      }
+    },
+    "set": {
+      "about": "Grava ou atualiza um segredo; lê o valor só da entrada padrão ou de prompt sem eco",
+      "long_about": "Grava ou atualiza um segredo; lê o valor só da entrada padrão ou de prompt sem eco",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "chave": "Nome da chave do segredo",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "get": {
+      "about": "Lê um segredo; fora do terminal exige --reveal ou sai com código 77",
+      "long_about": "Lê um segredo; fora do terminal exige --reveal ou sai com código 77",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "chave": "Nome da chave do segredo",
+        "reveal": "Permite saída em claro para outro programa ou arquivo",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      },
+      "after_help": "$(coffre get …) exige --reveal. Para executar um programa com os segredos, use coffre run --vault <cofre> -- <comando>."
+    },
+    "ls": {
+      "about": "Lista as chaves presentes em um cofre",
+      "long_about": "Lista as chaves presentes em um cofre",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "rm": {
+      "about": "Remove um item do cofre",
+      "long_about": "Remove um item do cofre",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "chave": "Nome da chave do segredo",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "history": {
+      "about": "Exibe o histórico cifrado de uma chave (até 20 versões)",
+      "long_about": "Exibe o histórico cifrado de uma chave (até 20 versões)",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "chave": "Nome da chave do segredo",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "app": {
+      "about": "Gerencia aplicações vinculadas a um cofre",
+      "long_about": "Gerencia aplicações vinculadas a um cofre",
+      "args": {
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      },
+      "create": {
+        "about": "Cria uma aplicação e mostra seu token uma vez",
+        "long_about": "Cria uma aplicação e mostra seu token uma vez",
+        "args": {
+          "nome": "Nome",
+          "vault": "Nome ou ID do cofre",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "ls": {
+        "about": "Lista as aplicações",
+        "long_about": "Lista as aplicações",
+        "args": {
+          "vault": "Nome ou ID do cofre",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "revoke": {
+        "about": "Revoga uma aplicação e gira a chave do cofre",
+        "long_about": "Revoga uma aplicação e gira a chave do cofre",
+        "args": {
+          "nome": "Nome ou ID da aplicação",
+          "vault": "Nome ou ID do cofre",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      }
+    },
+    "member": {
+      "about": "Gerencia membros humanos de um cofre compartilhado",
+      "long_about": "Gerencia membros humanos de um cofre compartilhado",
+      "args": {
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      },
+      "invite": {
+        "about": "Convida uma pessoa para o cofre",
+        "long_about": "Convida uma pessoa para o cofre",
+        "args": {
+          "vault": "Nome ou ID do cofre",
+          "email": "Endereço de e-mail",
+          "papel": "Papel do membro",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "confirm": {
+        "about": "Confirma o membro depois do aceite do convite",
+        "long_about": "Confirma o membro depois do aceite do convite",
+        "args": {
+          "vault": "Nome ou ID do cofre",
+          "email": "Endereço de e-mail",
+          "papel": "Papel do membro; sem ele, usa o papel salvo no convite neste aparelho",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "rm": {
+        "about": "Remove um membro e gira a chave do cofre",
+        "long_about": "Remove um membro e gira a chave do cofre",
+        "args": {
+          "vault": "Nome ou ID do cofre",
+          "email": "Endereço de e-mail",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      }
+    },
+    "run": {
+      "about": "Executa um processo filho com os segredos no ambiente",
+      "long_about": "Executa um processo filho com os segredos no ambiente",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "comando": "Programa e argumentos que recebem os segredos",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
+    "env": {
+      "about": "Imprime segredos em claro (dotenv ou JSON); fora do terminal exige --reveal",
+      "long_about": "Imprime segredos em claro (dotenv ou JSON); fora do terminal exige --reveal",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "formato": "Formato de saída",
+        "reveal": "Permite saída em claro para outro programa ou arquivo",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      },
+      "after_help": "eval \"$(coffre env)\" exige --reveal. Para executar um programa com os segredos, use coffre run --vault <cofre> -- <comando>. O aviso de texto claro continua no stderr."
+    },
+    "template": "{before-help}{about-with-newline}\nUso: {usage}\n\n{all-args}{after-help}"
+  },
+  "titulos": {
+    "uso": "Uso:",
+    "comandos": "Comandos",
+    "argumentos": "Argumentos",
+    "opcoes": "Opções",
+    "valores": "valores possíveis: {valores}",
+    "padrao": "padrão: {valor}",
+    "valor_subcomando": "COMMAND"
+  },
+  "aviso": {
+    "alias": "aviso: \"{antigo}\" está obsoleto; use \"{novo}\"."
+  },
+  "erros": {
+    "execucao": "erro: {erro}",
+    "desconhecido": "argumento desconhecido: {argumento}",
+    "valor": "valor inválido \"{valor}\" para {argumento}",
+    "subcomando": "subcomando desconhecido: {subcomando}",
+    "obrigatorio": "argumentos obrigatórios ausentes: {argumento}",
+    "sem_subcomando": "{subcomando} exige um subcomando",
+    "conflito": "{argumento} não pode ser usado com {anterior}",
+    "repetido": "{argumento} não pode ser usado várias vezes",
+    "validacao": "valor inválido \"{valor}\" para {argumento}",
+    "muitos_valores": "valor inesperado \"{valor}\" para {argumento}; não se esperavam mais valores",
+    "numero_valores": "{argumento} exige {esperado} valores; recebeu {atual}",
+    "sugestao": "Você quis dizer {sugestao}?",
+    "valores": "Valores válidos: {valores}",
+    "subcomandos": "Subcomandos válidos: {subcomandos}",
+    "dica": "Para mais informações, use '--help'.",
+    "formato": "{prefixo}\n\n{uso}\n\n{dica}\n"
+  }
+}

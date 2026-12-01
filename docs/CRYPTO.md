@@ -41,6 +41,8 @@
 Coffrebox is a **zero-knowledge** vault. This section states plainly what the system guarantees
 and where its guarantees end.
 
+The language preference (`users.locale` and, in the browser, the `coffrebox_lang` cookie) is plaintext account data, visible to the server. It is not a secret and is not part of vault encryption.
+
 ### 2.1 What Coffrebox PROTECTS against
 
 | Attack | How Coffrebox protects |

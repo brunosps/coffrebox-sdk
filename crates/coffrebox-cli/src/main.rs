@@ -1,13 +1,17 @@
 #![forbid(unsafe_code)]
 
+#[macro_use]
+mod i18n;
 mod store;
+
+use i18n::texto as t;
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::process::Command as ProcessCommand;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{FromArgMatches, Parser, Subcommand, ValueEnum};
 use coffrebox_core::app_token::AppCredentials;
 use coffrebox_core::encoding::{b64url_decode, b64url_encode, crockford_normalize, random_uuid_v4};
 use coffrebox_core::error::CoreError;
@@ -36,22 +40,42 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::store::{
-    StoredCliSession, clear_session, load_session, load_trust_store, save_session, save_trust_store,
+    StoredCliSession, clear_session, conferir_onde_guardar, load_session, load_trust_store,
+    save_session, save_trust_store,
 };
 
+pub const EXIT_SAIDA_RECUSADA: i32 = 77; // EX_NOPERM (sysexits)
+
+#[derive(Debug)]
+struct SaidaRecusada;
+
+impl std::fmt::Display for SaidaRecusada {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t("saida.recusada"))
+    }
+}
+
+impl std::error::Error for SaidaRecusada {}
+
+fn exigir_terminal(reveal: bool, eh_terminal: bool) -> Result<()> {
+    if !reveal && !eh_terminal {
+        return Err(SaidaRecusada.into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Parser)]
-#[command(
-    name = "coffre",
-    version,
-    about = "Coffrebox — O servidor guarda. Só você abre."
-)]
+#[command(name = "coffre", version)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+    #[arg(long, global = true, value_parser = ["pt-BR", "en"])]
+    lang: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum VaultKindArg {
+    #[value(name = "personal", alias = "pessoal")]
     Pessoal,
     App,
 }
@@ -94,113 +118,149 @@ enum EnvFormatArg {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Cria uma conta (chaves geradas aqui) e liga o app autenticador, que é obrigatório
+    // Cria uma conta (chaves geradas aqui) e liga o app autenticador, que é obrigatório
     Signup {
         #[arg(long)]
         server: String,
         #[arg(long)]
         email: String,
-        #[arg(long, default_value = "")]
+        #[arg(long = "name", default_value = "")]
+        #[arg(value_name = "NAME")]
         nome: String,
     },
-    /// Entra com e-mail, senha mestra e código do app autenticador (a senha nunca vai ao servidor)
+    // Entra com e-mail, senha mestra e código do app autenticador (a senha nunca vai ao servidor)
     Login {
         #[arg(long)]
         server: Option<String>,
         #[arg(long)]
         email: Option<String>,
-        /// Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
+        // Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
         #[arg(long)]
         totp: Option<String>,
-        /// Código de recuperação impresso, no lugar do código do app (vale uma vez)
-        #[arg(long, conflicts_with = "totp")]
+        // Código de recuperação impresso, no lugar do código do app (vale uma vez)
+        #[arg(long = "recovery-code", conflicts_with = "totp")]
+        #[arg(value_name = "RECOVERY_CODE")]
         recuperacao: Option<String>,
     },
-    /// Encerra a sessão atual e limpa credenciais locais
+    // Encerra a sessão atual e limpa credenciais locais
     Logout {
-        #[arg(long, default_value_t = false)]
+        #[arg(long = "all", default_value_t = false)]
         todas: bool,
     },
-    /// Segurança da conta: códigos de recuperação, app autenticador e segredo da conta
+    // Segurança da conta: códigos de recuperação, app autenticador e segredo da conta
+    #[command(name = "account")]
     Conta {
         #[command(subcommand)]
         sub: ContaSubcommand,
     },
-    /// Gerencia vaults (create, ls, rm)
+    // Gerencia vaults (create, ls, rm)
     Vault {
         #[command(subcommand)]
         sub: VaultSubcommand,
     },
-    /// Grava ou atualiza um segredo lendo o valor exclusivamente do stdin ou prompt sem eco
-    Set { vault: String, chave: String },
-    /// Lê o valor de um segredo
-    Get { vault: String, chave: String },
-    /// Lista as chaves presentes em um vault
-    Ls { vault: String },
-    /// Remove um item do vault
-    Rm { vault: String, chave: String },
-    /// Exibe o histórico cifrado (até 20 versões) de uma chave
-    History { vault: String, chave: String },
-    /// Gerencia aplicações vinculadas a um vault (create, ls, revoke)
+    // Grava ou atualiza um segredo lendo o valor exclusivamente do stdin ou prompt sem eco
+    Set {
+        vault: String,
+        #[arg(value_name = "KEY")]
+        chave: String,
+    },
+    // Lê o valor de um segredo; fora do terminal, recusa com código 77 sem --reveal
+    Get {
+        vault: String,
+        #[arg(value_name = "KEY")]
+        chave: String,
+        // Permite saída em claro para outro programa ou arquivo
+        #[arg(long)]
+        reveal: bool,
+    },
+    // Lista as chaves presentes em um vault
+    Ls {
+        vault: String,
+    },
+    // Remove um item do vault
+    Rm {
+        vault: String,
+        #[arg(value_name = "KEY")]
+        chave: String,
+    },
+    // Exibe o histórico cifrado (até 20 versões) de uma chave
+    History {
+        vault: String,
+        #[arg(value_name = "KEY")]
+        chave: String,
+    },
+    // Gerencia aplicações vinculadas a um vault (create, ls, revoke)
     App {
         #[command(subcommand)]
         sub: AppSubcommand,
     },
-    /// Gerencia membros humanos de um vault compartilhado (invite, confirm, rm)
+    // Gerencia membros humanos de um vault compartilhado (invite, confirm, rm)
     Member {
         #[command(subcommand)]
         sub: MemberSubcommand,
     },
-    /// Executa um processo filho com os segredos injetados no ambiente
+    // Executa um processo filho com os segredos injetados no ambiente
     Run {
         #[arg(long)]
         vault: Option<String>,
         #[arg(last = true, required = true)]
+        #[arg(value_name = "COMMAND")]
         comando: Vec<String>,
     },
-    /// Imprime segredos em claro no formato dotenv ou json (emite aviso em stderr)
+    // Imprime segredos em claro (dotenv ou json); fora do terminal, recusa com 77 sem --reveal
     Env {
         #[arg(long)]
         vault: Option<String>,
-        #[arg(long, value_enum, default_value_t = EnvFormatArg::Dotenv)]
+        #[arg(long = "format", value_enum, default_value_t = EnvFormatArg::Dotenv)]
+        #[arg(value_name = "FORMAT")]
         formato: EnvFormatArg,
+        // Permite saída em claro para outro programa ou arquivo
+        #[arg(long)]
+        reveal: bool,
     },
 }
 
-/// Ações sensíveis da conta. Todas, menos `codigos`, pedem a senha mestra de novo e um código do
-/// app autenticador: uma sessão aberta neste aparelho não basta.
+// Ações sensíveis da conta. Todas, menos `codigos`, pedem a senha mestra de novo e um código do
+// app autenticador: uma sessão aberta neste aparelho não basta.
 #[derive(Debug, Subcommand)]
 enum ContaSubcommand {
-    /// Mostra quantos códigos de recuperação ainda valem
+    // Mostra quantos códigos de recuperação ainda valem
+    #[command(name = "codes")]
     Codigos,
-    /// Confere a lista de códigos de recuperação digitando um deles (não gasta o código). Até a
-    /// conferência, os cofres ficam fechados em todos os aparelhos. O código é lido da entrada,
-    /// nunca de um argumento (ficaria no histórico do shell)
+    // Confere a lista de códigos de recuperação digitando um deles (não gasta o código). Até a
+    // conferência, os cofres ficam fechados em todos os aparelhos. O código é lido da entrada,
+    // nunca de um argumento (ficaria no histórico do shell)
+    #[command(name = "check-codes")]
     ConferirCodigos,
-    /// Gera 10 códigos de recuperação novos; os antigos deixam de valer
+    // Gera 10 códigos de recuperação novos; os antigos deixam de valer
+    #[command(name = "new-codes")]
     NovosCodigos {
-        /// Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
+        // Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
         #[arg(long)]
         totp: Option<String>,
     },
-    /// Passa o app autenticador para outro aparelho; o atual vale até o novo ser confirmado
+    // Passa o app autenticador para outro aparelho; o atual vale até o novo ser confirmado
+    #[command(name = "change-authenticator")]
     TrocarAutenticador {
-        /// Código do aparelho atual (sem ele, a CLI pergunta)
+        // Código do aparelho atual (sem ele, a CLI pergunta)
         #[arg(long)]
         totp: Option<String>,
-        /// Perdeu o celular: um código de recuperação no lugar do código do aparelho atual
-        #[arg(long, conflicts_with = "totp")]
+        // Perdeu o celular: um código de recuperação no lugar do código do aparelho atual
+        #[arg(long = "recovery-code", conflicts_with = "totp")]
+        #[arg(value_name = "RECOVERY_CODE")]
         recuperacao: Option<String>,
     },
-    /// Troca o segredo da conta guardado pelo servidor (a senha mestra e os cofres não mudam)
+    // Troca o segredo da conta guardado pelo servidor (a senha mestra e os cofres não mudam)
+    #[command(name = "rotate-secret")]
     RotacionarSegredo {
-        /// Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
+        // Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
         #[arg(long)]
         totp: Option<String>,
     },
-    /// Troca a senha mestra; os cofres não mudam e as outras sessões da conta são encerradas
+    // Troca a senha mestra; os cofres não mudam e as outras sessões da conta são encerradas
+    #[command(name = "change-password")]
     TrocarSenha {
-        /// Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
+        // Código de 6 dígitos do app autenticador (sem ele, a CLI pergunta)
         #[arg(long)]
         totp: Option<String>,
     },
@@ -209,15 +269,18 @@ enum ContaSubcommand {
 #[derive(Debug, Subcommand)]
 enum VaultSubcommand {
     Create {
+        #[arg(value_name = "NAME")]
         nome: String,
-        #[arg(long, value_enum, default_value_t = VaultKindArg::Pessoal)]
+        #[arg(long = "type", value_enum, default_value_t = VaultKindArg::Pessoal)]
+        #[arg(value_name = "TYPE")]
         tipo: VaultKindArg,
     },
     Ls,
     Rm {
         vault: String,
     },
-    /// Confirma a nova chave do dono de um vault compartilhado depois de conferir por outro canal
+    // Confirma a nova chave do dono de um vault compartilhado depois de conferir por outro canal
+    #[command(name = "trust")]
     Confiar {
         vault: String,
     },
@@ -226,6 +289,7 @@ enum VaultSubcommand {
 #[derive(Debug, Subcommand)]
 enum AppSubcommand {
     Create {
+        #[arg(value_name = "NAME")]
         nome: String,
         #[arg(long)]
         vault: String,
@@ -235,6 +299,7 @@ enum AppSubcommand {
         vault: String,
     },
     Revoke {
+        #[arg(value_name = "NAME")]
         nome: String,
         #[arg(long)]
         vault: String,
@@ -246,14 +311,16 @@ enum MemberSubcommand {
     Invite {
         vault: String,
         email: String,
-        #[arg(long, value_enum, default_value_t = MemberRoleArg::Viewer)]
+        #[arg(long = "role", value_enum, default_value_t = MemberRoleArg::Viewer)]
+        #[arg(value_name = "ROLE")]
         papel: MemberRoleArg,
     },
     Confirm {
         vault: String,
         email: String,
-        /// Papel do membro; sem ele vale o papel registrado neste aparelho no `member invite`
-        #[arg(long, value_enum)]
+        // Papel do membro; sem ele vale o papel registrado neste aparelho no `member invite`
+        #[arg(long = "role", value_enum)]
+        #[arg(value_name = "ROLE")]
         papel: Option<MemberRoleArg>,
     },
     Rm {
@@ -263,9 +330,67 @@ enum MemberSubcommand {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    let cli = Cli::parse();
+async fn main() -> std::process::ExitCode {
+    let argv: Vec<_> = std::env::args_os().collect();
+    let idioma = i18n::resolver_idioma(&argv, |nome| std::env::var(nome).ok());
+    i18n::definir(idioma);
+    let cmd = i18n::comando(idioma);
+    let matches = match cmd.clone().try_get_matches_from(&argv) {
+        Ok(matches) => matches,
+        Err(erro) => {
+            if matches!(
+                erro.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) {
+                avisar_aliases(&cmd, &argv);
+            }
+            let (texto, codigo) =
+                i18n::renderizar_erro(&erro, idioma, &i18n::uso_invocado(&cmd, &argv));
+            if codigo == 0 {
+                print!("{texto}");
+            } else {
+                eprint!("{texto}");
+            }
+            return std::process::ExitCode::from(codigo);
+        }
+    };
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(erro) => {
+            let (texto, codigo) =
+                i18n::renderizar_erro(&erro, idioma, &i18n::uso_invocado(&cmd, &argv));
+            eprint!("{texto}");
+            return std::process::ExitCode::from(codigo);
+        }
+    };
+    avisar_aliases(&cmd, &argv);
+    match executar(cli).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(erro) if erro.downcast_ref::<SaidaRecusada>().is_some() => {
+            eprintln!("{erro}");
+            std::process::ExitCode::from(EXIT_SAIDA_RECUSADA as u8)
+        }
+        Err(erro) => {
+            eprintln!("{}", tr!("erros.execucao", erro = format!("{erro:#}")));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn avisar_aliases(cmd: &clap::Command, argv: &[std::ffi::OsString]) {
+    for (antigo, novo) in i18n::aliases_usados(cmd, argv) {
+        eprintln!("{}", tr!("aviso.alias", antigo = antigo, novo = novo));
+    }
+}
+
+async fn executar(cli: Cli) -> Result<()> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::ACCEPT_LANGUAGE,
+        reqwest::header::HeaderValue::from_static(i18n::atual().codigo()),
+    );
     let http = reqwest::Client::builder()
+        .default_headers(headers)
         .timeout(std::time::Duration::from_secs(20))
         .build()?;
 
@@ -301,7 +426,11 @@ async fn main() -> Result<()> {
             VaultSubcommand::Confiar { vault } => cmd_vault_trust(&http, &vault).await,
         },
         Commands::Set { vault, chave } => cmd_item_set(&http, &vault, &chave).await,
-        Commands::Get { vault, chave } => cmd_item_get(&http, &vault, &chave).await,
+        Commands::Get {
+            vault,
+            chave,
+            reveal,
+        } => cmd_item_get(&http, &vault, &chave, reveal).await,
         Commands::Ls { vault } => cmd_item_ls(&http, &vault).await,
         Commands::Rm { vault, chave } => cmd_item_rm(&http, &vault, &chave).await,
         Commands::History { vault, chave } => cmd_item_history(&http, &vault, &chave).await,
@@ -324,13 +453,17 @@ async fn main() -> Result<()> {
             MemberSubcommand::Rm { vault, email } => cmd_member_rm(&http, &vault, &email).await,
         },
         Commands::Run { vault, comando } => cmd_run(&http, vault.as_deref(), &comando).await,
-        Commands::Env { vault, formato } => cmd_env(&http, vault.as_deref(), formato).await,
+        Commands::Env {
+            vault,
+            formato,
+            reveal,
+        } => cmd_env(&http, vault.as_deref(), formato, reveal).await,
     }
 }
 
 fn read_secret_prompt(prompt: &str) -> Result<Zeroizing<String>> {
     if io::stdin().is_terminal() {
-        let s = rpassword::prompt_password(prompt).context("falha ao ler prompt sem eco")?;
+        let s = rpassword::prompt_password(prompt).context(t("erro.prompt"))?;
         Ok(Zeroizing::new(s))
     } else {
         let mut line = String::new();
@@ -353,7 +486,7 @@ fn read_line_prompt(prompt: &str) -> Result<String> {
 
 fn read_secret_value_stdin_or_prompt(chave: &str) -> Result<Zeroizing<String>> {
     if io::stdin().is_terminal() {
-        let s = rpassword::prompt_password(format!("Valor para {chave}: "))?;
+        let s = rpassword::prompt_password(tr!("prompt.valor", chave = chave))?;
         Ok(Zeroizing::new(s))
     } else {
         let mut buf = String::new();
@@ -373,29 +506,26 @@ fn session_keyset(sess: &StoredCliSession) -> Result<UserKeyset> {
     let enc_arr: [u8; 32] = enc
         .as_slice()
         .try_into()
-        .map_err(|_| anyhow::anyhow!("enc_sk inválida na sessão"))?;
+        .map_err(|_| anyhow::anyhow!("{}", t("sessao.enc_sk")))?;
     let sign_arr: [u8; 32] = sign
         .as_slice()
         .try_into()
-        .map_err(|_| anyhow::anyhow!("sign_seed inválida na sessão"))?;
+        .map_err(|_| anyhow::anyhow!("{}", t("sessao.sign_seed")))?;
     Ok(UserKeyset::from_raw(enc_arr, sign_arr))
 }
 
-/// Texto em português para cada problema da política de senha (o núcleo só traz o texto em inglês).
+/// Texto traduzido para cada problema da política de senha do núcleo.
 fn motivo_senha_fraca(problema: MasterPasswordProblem) -> &'static str {
     match problema {
-        MasterPasswordProblem::TooShort => "Use pelo menos 12 caracteres.",
-        MasterPasswordProblem::Common => {
-            "Essa é uma senha comum; quatro palavras aleatórias são mais fortes."
-        }
-        MasterPasswordProblem::ContainsPersonalInfo => {
-            "Não use seu nome nem seu e-mail na senha mestra."
-        }
-        MasterPasswordProblem::Repetitive => "Evite repetir o mesmo caractere.",
+        MasterPasswordProblem::TooShort => t("senha.curta"),
+        MasterPasswordProblem::Common => t("senha.comum"),
+        MasterPasswordProblem::ContainsPersonalInfo => t("senha.pessoal"),
+        MasterPasswordProblem::Repetitive => t("senha.repetida"),
     }
 }
 
 async fn cmd_signup(http: &reqwest::Client, server: &str, email: &str, nome: &str) -> Result<()> {
+    conferir_onde_guardar()?;
     let base_url = server.trim_end_matches('/').to_string();
     let display_name = if nome.trim().is_empty() {
         email.split('@').next().unwrap_or(email)
@@ -403,11 +533,11 @@ async fn cmd_signup(http: &reqwest::Client, server: &str, email: &str, nome: &st
         nome.trim()
     };
 
-    let master_pw = read_secret_prompt("Defina sua senha mestra: ")?;
+    let master_pw = read_secret_prompt(t("prompt.definir_senha"))?;
     let problemas = check_master_password(&master_pw, email, display_name);
     if !problemas.is_empty() {
         let motivos: Vec<&str> = problemas.iter().map(|p| motivo_senha_fraca(*p)).collect();
-        bail!("Senha mestra fraca. {}", motivos.join(" "));
+        bail!("{}", tr!("senha.fraca", motivos = motivos.join(" ")));
     }
 
     let user_id = random_uuid_v4()?;
@@ -421,13 +551,13 @@ async fn cmd_signup(http: &reqwest::Client, server: &str, email: &str, nome: &st
     pedir_codigo_do_email(http, &base_url, email, false).await?;
 
     let body: serde_json::Value = loop {
-        let digitado = read_line_prompt("Código que chegou no e-mail: ")?;
+        let digitado = read_line_prompt(t("prompt.codigo_email"))?;
         let codigo = digitado.trim();
         if codigo.is_empty() {
-            bail!("Cadastro interrompido: nenhum código digitado.");
+            bail!("{}", t("cadastro.interrompido"));
         }
         if codigo.len() != 6 || !codigo.bytes().all(|b| b.is_ascii_digit()) {
-            eprintln!("Digite os 6 dígitos do código que chegou no e-mail.");
+            eprintln!("{}", t("cadastro.seis_digitos"));
             continue;
         }
         let resp = http
@@ -456,14 +586,14 @@ async fn cmd_signup(http: &reqwest::Client, server: &str, email: &str, nome: &st
                 eprintln!("{mensagem}");
                 pedir_codigo_do_email(http, &base_url, email, true).await?;
             }
-            _ => bail!("Falha no cadastro: {mensagem}"),
+            _ => bail!("{}", tr!("cadastro.falha", mensagem = mensagem)),
         }
     };
     let setup_token = body["setup_token"]
         .as_str()
-        .context("o servidor não devolveu o token para ligar o app autenticador")?;
+        .context(t("cadastro.sem_token"))?;
 
-    println!("Conta criada para {email}.");
+    println!("{}", tr!("cadastro.criada", email = email));
     let ativado = ligar_autenticador(http, &base_url, setup_token).await?;
 
     save_session(&StoredCliSession {
@@ -475,7 +605,7 @@ async fn cmd_signup(http: &reqwest::Client, server: &str, email: &str, nome: &st
         sign_seed_b64: b64url_encode(keyset.sign_seed_bytes()),
         fingerprint: fingerprint.clone(),
     })?;
-    println!("Impressão digital: {fingerprint}");
+    println!("{}", tr!("conta.fingerprint", fingerprint = fingerprint));
     conferir_codigos(http, &base_url, &ativado.access_token, &ativado.codigos).await?;
     Ok(())
 }
@@ -490,7 +620,7 @@ async fn erro_da_api(resp: reqwest::Response) -> (String, String, serde_json::Va
     let mensagem = v["error"]["message"]
         .as_str()
         .map(str::to_string)
-        .unwrap_or_else(|| format!("HTTP {status}: {txt}"));
+        .unwrap_or_else(|| tr!("api.http", status = status, txt = txt));
     (codigo, mensagem, v["error"].clone())
 }
 
@@ -511,9 +641,9 @@ async fn pedir_codigo_do_email(
             .await?;
         if resp.status().is_success() {
             if reenvio {
-                println!("Mandamos outro código para {email}.");
+                println!("{}", tr!("email.reenviado", email = email));
             } else {
-                println!("Mandamos um código de 6 dígitos para {email}.");
+                println!("{}", tr!("email.enviado", email = email));
             }
             let _ = io::stdout().flush();
             return Ok(());
@@ -522,22 +652,22 @@ async fn pedir_codigo_do_email(
         match erro.as_str() {
             "email_code_cooldown" if reenvio && tentativa == 0 => {
                 let espera = detalhes["retry_after"].as_u64().unwrap_or(45).min(45);
-                eprintln!("Esperando {espera} s para pedir outro código…");
+                eprintln!("{}", tr!("email.esperando", espera = espera));
                 tokio::time::sleep(std::time::Duration::from_secs(espera)).await;
             }
             "email_code_cooldown" if !reenvio => {
-                println!("Já mandamos um código para {email} há pouco; use esse.");
+                println!("{}", tr!("email.recente", email = email));
                 return Ok(());
             }
             // No reenvio o último código já venceu ou esgotou: não adianta mandar usá-lo.
             "email_code_limit" if !reenvio && detalhes["pending_code"] == true => {
-                eprintln!("{mensagem} Use o último código que chegou no e-mail.");
+                eprintln!("{}", tr!("email.ultimo", mensagem = mensagem));
                 return Ok(());
             }
-            _ => bail!("Não deu para mandar o código: {mensagem}"),
+            _ => bail!("{}", tr!("email.falha", mensagem = mensagem)),
         }
     }
-    bail!("Não deu para mandar outro código agora. Tente de novo em alguns minutos.")
+    bail!("{}", t("email.tente_depois"))
 }
 
 struct AutenticadorLigado {
@@ -560,18 +690,15 @@ async fn ligar_autenticador(
         .send()
         .await?;
     if !setup.status().is_success() {
-        bail!(
-            "Falha ao preparar o app autenticador (HTTP {}).",
-            setup.status()
-        );
+        bail!("{}", tr!("autenticador.preparar", status = setup.status()));
     }
     let setup: serde_json::Value = setup.json().await?;
 
     println!();
-    println!("Ligue o app autenticador (obrigatório para entrar no Coffrebox):");
+    println!("{}", t("autenticador.ligar"));
     mostrar_chave_do_autenticador(&setup)?;
 
-    let codigo = read_line_prompt("Código de 6 dígitos que apareceu no app: ")?;
+    let codigo = read_line_prompt(t("prompt.codigo_app_seis"))?;
     let resp = http
         .post(format!("{base_url}/api/v1/auth/totp/enable"))
         .bearer_auth(setup_token)
@@ -581,12 +708,15 @@ async fn ligar_autenticador(
     if !resp.status().is_success() {
         let status = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("O código não confere (HTTP {status}): {txt}");
+        bail!(
+            "{}",
+            tr!("autenticador.codigo_invalido", status = status, txt = txt)
+        );
     }
     let body: serde_json::Value = resp.json().await?;
     let access_token = body["access_token"]
         .as_str()
-        .context("access_token ausente")?
+        .context(t("api.sem_access_token"))?
         .to_string();
 
     let codigos = mostrar_codigos_de_recuperacao(&body);
@@ -599,11 +729,13 @@ async fn ligar_autenticador(
 
 /// Mostra a chave do app autenticador que `totp/setup` devolveu (o segredo só aparece aqui).
 fn mostrar_chave_do_autenticador(setup: &serde_json::Value) -> Result<()> {
-    let segredo = setup["secret"].as_str().context("segredo ausente")?;
+    let segredo = setup["secret"]
+        .as_str()
+        .context(t("autenticador.sem_segredo"))?;
     let uri = setup["otpauth_uri"].as_str().unwrap_or_default();
-    println!("  1. No app autenticador do celular, adicione uma conta digitando esta chave:");
-    println!("Chave do app autenticador: {segredo}");
-    println!("  2. Ou abra este endereço num aparelho que tenha o app: {uri}");
+    println!("{}", t("autenticador.passo_um"));
+    println!("{}", tr!("autenticador.chave", segredo = segredo));
+    println!("{}", tr!("autenticador.passo_dois", uri = uri));
     let _ = io::stdout().flush();
     Ok(())
 }
@@ -620,14 +752,12 @@ fn mostrar_codigos_de_recuperacao(body: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default();
     if !codigos.is_empty() {
         println!();
-        println!("Códigos de recuperação. Imprima ou anote e guarde longe do celular:");
+        println!("{}", t("codigos.guardar"));
         for c in &codigos {
             println!("  {c}");
         }
-        println!(
-            "Cada código entra uma vez no lugar do código do app (`coffre login --recuperacao`)."
-        );
-        println!("Eles não aparecem de novo.");
+        println!("{}", t("codigos.uso"));
+        println!("{}", t("codigos.nao_reaparecem"));
     }
     codigos
 }
@@ -670,11 +800,8 @@ async fn conferir_no_servidor(
     if erro == "recovery_code_not_in_list" {
         return Ok(Conferencia::ForaDaLista);
     }
-    bail!("Não deu para conferir o código: {mensagem}");
+    bail!("{}", tr!("codigos.falha_conferir", mensagem = mensagem));
 }
-
-const DICA_CONFERIR: &str =
-    "Os cofres ficam fechados até você conferir a lista: `coffre conta conferir-codigos`.";
 
 /// Pede um código da lista para conferir que ela ficou guardada; até lá, o servidor fecha os
 /// cofres em todos os aparelhos. `lista` (a que acabou de aparecer) pega erros de digitação sem ir
@@ -688,9 +815,7 @@ async fn conferir_codigos(
     lista: &[String],
 ) -> Result<bool> {
     println!();
-    println!(
-        "Para abrir os cofres, digite um dos códigos: é assim que conferimos que a lista ficou guardada."
-    );
+    println!("{}", t("codigos.explicacao"));
     let na_lista = |digitado: &str| {
         let d = normalizar_codigo_de_recuperacao(digitado);
         d.is_some()
@@ -700,10 +825,10 @@ async fn conferir_codigos(
                     .any(|c| normalizar_codigo_de_recuperacao(c) == d))
     };
     loop {
-        let digitado = read_line_prompt("Código de recuperação (Enter deixa para depois): ")?;
+        let digitado = read_line_prompt(t("prompt.codigo_recuperacao"))?;
         let digitado = digitado.trim();
         if digitado.is_empty() {
-            eprintln!("{DICA_CONFERIR}");
+            eprintln!("{}", t("codigos.dica"));
             return Ok(false);
         }
         let conferido = if na_lista(digitado) {
@@ -713,27 +838,29 @@ async fn conferir_codigos(
         };
         match conferido {
             Ok(Conferencia::Conferida) => {
-                println!("Lista conferida. Seus cofres estão abertos.");
+                println!("{}", t("codigos.conferidos"));
                 return Ok(true);
             }
             // Sem lista na tela, nada a conferir é o mesmo que cofres abertos.
             Ok(Conferencia::NadaAConferir) if lista.is_empty() => {
-                println!("Não há lista por conferir: seus cofres já estão abertos.");
+                println!("{}", t("codigos.ja_conferidos"));
                 return Ok(true);
             }
             // A lista que acabou de aparecer pode ter sido substituída por outra, já conferida.
             Ok(Conferencia::NadaAConferir) => {
-                eprintln!(
-                    "Não havia lista por conferir: outro aparelho já conferiu esta lista ou gerou e \
-                     conferiu outra depois. Se existe uma lista mais nova, é ela que vale."
-                );
+                eprintln!("{}", t("codigos.outra_lista"));
                 return Ok(false);
             }
-            Ok(Conferencia::ForaDaLista) => eprintln!(
-                "Esse código não está na lista. Confira o arquivo ou o papel e digite de novo."
-            ),
+            Ok(Conferencia::ForaDaLista) => eprintln!("{}", t("codigos.fora_da_lista")),
             Err(e) => {
-                eprintln!("{e:#} {DICA_CONFERIR}");
+                eprintln!(
+                    "{}",
+                    tr!(
+                        "codigos.erro_dica",
+                        e = format!("{e:#}"),
+                        dica = t("codigos.dica")
+                    )
+                );
                 return Ok(false);
             }
         }
@@ -751,7 +878,7 @@ async fn conferir_depois_de_entrar(
         return Ok(());
     };
     if lista.is_empty() {
-        println!("Falta conferir seus códigos de recuperação.");
+        println!("{}", t("codigos.pendente"));
     }
     conferir_codigos(http, base_url, token, &lista).await?;
     Ok(())
@@ -764,19 +891,20 @@ async fn cmd_login(
     totp_opt: Option<String>,
     recuperacao_opt: Option<String>,
 ) -> Result<()> {
+    conferir_onde_guardar()?;
     let prev = load_session().ok();
     let base_url = server_opt
         .or_else(|| std::env::var("COFFREBOX_URL").ok())
         .or_else(|| prev.as_ref().map(|p| p.server_url.clone()))
-        .context("Informe --server URL ou defina COFFREBOX_URL.")?
+        .context(t("login.servidor"))?
         .trim_end_matches('/')
         .to_string();
 
     let email = match email_opt.or_else(|| prev.as_ref().map(|p| p.email.clone())) {
         Some(e) => e,
-        None => read_line_prompt("E-mail: ")?.trim().to_string(),
+        None => read_line_prompt(t("prompt.email"))?.trim().to_string(),
     };
-    let master_pw = read_secret_prompt("Senha mestra: ")?;
+    let master_pw = read_secret_prompt(t("prompt.senha"))?;
 
     let pre_resp = http
         .post(format!("{base_url}/api/v1/auth/prelogin"))
@@ -784,10 +912,7 @@ async fn cmd_login(
         .send()
         .await?;
     if !pre_resp.status().is_success() {
-        bail!(
-            "Falha ao consultar parâmetros de login ({}).",
-            pre_resp.status()
-        );
+        bail!("{}", tr!("login.prelogin", status = pre_resp.status()));
     }
     let pre_json: serde_json::Value = pre_resp.json().await?;
     let user_id: Uuid = serde_json::from_value(pre_json["user_id"].clone())?;
@@ -813,10 +938,10 @@ async fn cmd_login(
         let body: serde_json::Value = login_resp.json().await.unwrap_or_default();
         if status.is_success() && body["totp_setup_required"] == true {
             // Conta sem app autenticador (cadastro interrompido ou reset do administrador).
-            println!("Esta conta ainda não tem o app autenticador ligado.");
+            println!("{}", t("login.sem_app"));
             let setup_token = body["setup_token"]
                 .as_str()
-                .context("token para ligar o autenticador ausente")?;
+                .context(t("autenticador.sem_token"))?;
             let ativado = ligar_autenticador(http, &base_url, setup_token).await?;
             break (ativado.access_token, ativado.user, Some(ativado.codigos));
         }
@@ -824,13 +949,11 @@ async fn cmd_login(
             if let Some(n) = body["recovery_codes_remaining"].as_i64()
                 && n <= 3
             {
-                eprintln!(
-                    "Aviso: restam {n} códigos de recuperação. Gere novos com `coffre conta novos-codigos`."
-                );
+                eprintln!("{}", tr!("codigos.poucos", n = n));
             }
             let token = body["access_token"]
                 .as_str()
-                .context("access_token ausente")?
+                .context(t("api.sem_access_token"))?
                 .to_string();
             let por_conferir = (body["recovery_codes_unconfirmed"] == true).then(Vec::new);
             break (token, body["user"].clone(), por_conferir);
@@ -839,22 +962,17 @@ async fn cmd_login(
             && totp.is_none()
             && recuperacao_opt.is_none()
         {
-            totp = Some(
-                read_line_prompt("Código do app autenticador: ")?
-                    .trim()
-                    .to_string(),
-            );
+            totp = Some(read_line_prompt(t("prompt.codigo_app"))?.trim().to_string());
             continue;
         }
         let msg = body["error"]["message"].as_str().unwrap_or("");
-        bail!("Falha de autenticação (HTTP {status}). {msg}");
+        bail!("{}", tr!("login.falha", status = status, msg = msg));
     };
 
     let enc_keyset_str = user["encrypted_keyset"]
         .as_str()
-        .context("encrypted_keyset ausente")?;
-    let keyset = UserKeyset::open(enc_keyset_str, &kek, user_id)
-        .context("Falha ao decifrar seu par de chaves local")?;
+        .context(t("api.sem_keyset"))?;
+    let keyset = UserKeyset::open(enc_keyset_str, &kek, user_id).context(t("login.decifrar"))?;
 
     save_session(&StoredCliSession {
         server_url: base_url.clone(),
@@ -866,7 +984,7 @@ async fn cmd_login(
         fingerprint: keyset.fingerprint(),
     })?;
 
-    println!("Sessão autenticada para {email}.");
+    println!("{}", tr!("login.autenticada", email = email));
     conferir_depois_de_entrar(http, &base_url, &access_token, por_conferir).await
 }
 
@@ -880,7 +998,7 @@ async fn cmd_logout(http: &reqwest::Client, todas: bool) -> Result<()> {
             .await;
     }
     clear_session();
-    println!("Sessão encerrada.");
+    println!("{}", t("login.encerrada"));
     Ok(())
 }
 
@@ -892,25 +1010,19 @@ async fn reautenticar(
     totp: Option<String>,
     recuperacao: Option<String>,
 ) -> Result<serde_json::Value> {
-    let master_pw = read_secret_prompt("Senha mestra: ")?;
+    let master_pw = read_secret_prompt(t("prompt.senha"))?;
     let pre_resp = http
         .post(format!("{}/api/v1/auth/prelogin", sess.server_url))
         .json(&serde_json::json!({ "email": sess.email }))
         .send()
         .await?;
     if !pre_resp.status().is_success() {
-        bail!(
-            "Falha ao consultar parâmetros de login ({}).",
-            pre_resp.status()
-        );
+        bail!("{}", tr!("login.prelogin", status = pre_resp.status()));
     }
     let pre_json: serde_json::Value = pre_resp.json().await?;
     let user_id: Uuid = serde_json::from_value(pre_json["user_id"].clone())?;
     if user_id != sess.user_id {
-        bail!(
-            "O servidor respondeu com outra conta para {}; nada foi enviado.",
-            sess.email
-        );
+        bail!("{}", tr!("login.outra_conta", email = sess.email));
     }
     let kdf: KdfParams = serde_json::from_value(pre_json["kdf"].clone())?;
     let (auth_key, _kek) = derive_account_keys(&master_pw, user_id, &kdf)?;
@@ -921,7 +1033,7 @@ async fn reautenticar(
         None => {
             let codigo = match totp {
                 Some(c) => c,
-                None => read_line_prompt("Código do app autenticador: ")?,
+                None => read_line_prompt(t("prompt.codigo_app"))?,
             };
             corpo["totp_code"] = serde_json::json!(codigo.trim());
         }
@@ -948,9 +1060,21 @@ fn falha_da_api(
 ) -> anyhow::Error {
     let msg = body["error"]["message"].as_str().unwrap_or("");
     if body["error"]["code"] == "recovery_codes_unconfirmed" {
-        return anyhow::anyhow!("{falha} (HTTP {status}). {msg} {DICA_CONFERIR}");
+        return anyhow::anyhow!(
+            "{}",
+            tr!(
+                "api.falha_dica",
+                falha = falha,
+                status = status,
+                msg = msg,
+                dica = t("codigos.dica")
+            )
+        );
     }
-    anyhow::anyhow!("{falha} (HTTP {status}). {msg}")
+    anyhow::anyhow!(
+        "{}",
+        tr!("api.falha", falha = falha, status = status, msg = msg)
+    )
 }
 
 async fn cmd_conta_codigos(http: &reqwest::Client) -> Result<()> {
@@ -960,11 +1084,11 @@ async fn cmd_conta_codigos(http: &reqwest::Client) -> Result<()> {
         .bearer_auth(&sess.access_token)
         .send()
         .await?;
-    let body = corpo_ou_erro(resp, "Falha ao consultar os códigos de recuperação").await?;
+    let body = corpo_ou_erro(resp, t("codigos.falha_consultar")).await?;
     let restantes = body["remaining"].as_i64().unwrap_or(0);
-    println!("Restam {restantes} códigos de recuperação.");
+    println!("{}", tr!("codigos.restantes", restantes = restantes));
     if restantes <= 3 {
-        println!("Gere códigos novos com `coffre conta novos-codigos`.");
+        println!("{}", t("codigos.gerar_novos"));
     }
     Ok(())
 }
@@ -978,9 +1102,9 @@ async fn cmd_conta_novos_codigos(http: &reqwest::Client, totp: Option<String>) -
         .json(&corpo)
         .send()
         .await?;
-    let body = corpo_ou_erro(resp, "Falha ao gerar códigos de recuperação").await?;
+    let body = corpo_ou_erro(resp, t("codigos.falha_gerar")).await?;
     let codigos = mostrar_codigos_de_recuperacao(&body);
-    println!("Os códigos anteriores deixaram de valer.");
+    println!("{}", t("codigos.anteriores"));
     conferir_codigos(http, &sess.server_url, &sess.access_token, &codigos).await?;
     Ok(())
 }
@@ -988,7 +1112,7 @@ async fn cmd_conta_novos_codigos(http: &reqwest::Client, totp: Option<String>) -
 async fn cmd_conta_conferir_codigos(http: &reqwest::Client) -> Result<()> {
     let sess = load_session()?;
     if !conferir_codigos(http, &sess.server_url, &sess.access_token, &[]).await? {
-        bail!("Lista de códigos de recuperação não conferida.");
+        bail!("{}", t("codigos.nao_conferidos"));
     }
     Ok(())
 }
@@ -1007,15 +1131,15 @@ async fn cmd_conta_trocar_autenticador(
         .json(&corpo)
         .send()
         .await?;
-    let setup = corpo_ou_erro(resp, "Falha ao preparar o aparelho novo").await?;
+    let setup = corpo_ou_erro(resp, t("autenticador.preparar_novo")).await?;
 
     println!();
-    println!("Ligue o app autenticador no aparelho novo:");
+    println!("{}", t("autenticador.ligar_novo"));
     mostrar_chave_do_autenticador(&setup)?;
-    println!("O aparelho atual continua valendo até você confirmar o novo.");
+    println!("{}", t("autenticador.atual_valido"));
 
     for tentativa in 1..=3 {
-        let codigo = read_line_prompt("Código de 6 dígitos do aparelho NOVO: ")?;
+        let codigo = read_line_prompt(t("prompt.codigo_novo"))?;
         if codigo.trim().is_empty() {
             break;
         }
@@ -1027,22 +1151,18 @@ async fn cmd_conta_trocar_autenticador(
             .await?;
         let status = resp.status();
         if status.is_success() {
-            println!(
-                "App autenticador trocado. O aparelho antigo deixou de gerar códigos válidos."
-            );
+            println!("{}", t("autenticador.trocado"));
             if usou_recuperacao {
-                println!(
-                    "Você usou um código de recuperação: gere códigos novos com `coffre conta novos-codigos`."
-                );
+                println!("{}", t("codigos.usado"));
             }
             return Ok(());
         }
         if status != reqwest::StatusCode::UNPROCESSABLE_ENTITY || tentativa == 3 {
-            corpo_ou_erro(resp, "Falha ao confirmar o aparelho novo").await?;
+            corpo_ou_erro(resp, t("autenticador.confirmar_novo")).await?;
         }
-        eprintln!("O código não confere. Confira o relógio do aparelho e tente de novo.");
+        eprintln!("{}", t("autenticador.relogio"));
     }
-    bail!("Aparelho novo não confirmado; o atual continua valendo. Rode o comando de novo.");
+    bail!("{}", t("autenticador.nao_confirmado"));
 }
 
 async fn cmd_conta_rotacionar_segredo(http: &reqwest::Client, totp: Option<String>) -> Result<()> {
@@ -1057,12 +1177,10 @@ async fn cmd_conta_rotacionar_segredo(http: &reqwest::Client, totp: Option<Strin
         .json(&corpo)
         .send()
         .await?;
-    corpo_ou_erro(resp, "Falha ao trocar o segredo da conta").await?;
+    corpo_ou_erro(resp, t("conta.falha_segredo")).await?;
     // Nada a refazer neste aparelho: a CLI guarda as chaves já abertas e o token da sessão, e
     // nenhum dos dois depende do segredo da conta.
-    println!(
-        "Segredo da conta trocado no servidor. A senha mestra, os cofres e esta sessão continuam iguais."
-    );
+    println!("{}", t("conta.segredo_trocado"));
     Ok(())
 }
 
@@ -1072,11 +1190,11 @@ async fn cmd_conta_trocar_senha(http: &reqwest::Client, totp: Option<String>) ->
     let sess = load_session()?;
     let keyset = session_keyset(&sess)?;
 
-    let atual = read_secret_prompt("Senha mestra atual: ")?;
-    let nova = read_secret_prompt("Senha mestra nova: ")?;
-    let repetida = read_secret_prompt("Repita a senha mestra nova: ")?;
+    let atual = read_secret_prompt(t("prompt.senha_atual"))?;
+    let nova = read_secret_prompt(t("prompt.senha_nova"))?;
+    let repetida = read_secret_prompt(t("prompt.repetir_senha"))?;
     if nova.as_str() != repetida.as_str() {
-        bail!("As duas senhas novas não são iguais. Nada foi trocado.");
+        bail!("{}", t("senha.diferentes"));
     }
 
     // O nome entra na política de senha, como no cadastro.
@@ -1097,15 +1215,14 @@ async fn cmd_conta_trocar_senha(http: &reqwest::Client, totp: Option<String>) ->
     let problemas = check_master_password(&nova, &sess.email, &nome);
     if !problemas.is_empty() {
         let motivos: Vec<&str> = problemas.iter().map(|p| motivo_senha_fraca(*p)).collect();
-        bail!("Senha mestra nova fraca. {}", motivos.join(" "));
+        bail!("{}", tr!("senha.nova_fraca", motivos = motivos.join(" ")));
     }
 
-    println!("Ninguém consegue recuperar a senha mestra, nem o administrador do servidor.");
-    println!("Guarde a nova num lugar seguro antes de continuar.");
-    let resposta =
-        read_line_prompt("Trocar a senha mestra agora? Digite \"sim\" para confirmar: ")?;
-    if resposta.trim() != "sim" {
-        bail!("Troca cancelada. A senha mestra continua a mesma.");
+    println!("{}", t("senha.irrecuperavel"));
+    println!("{}", t("senha.guardar"));
+    let resposta = read_line_prompt(t("prompt.confirmar_senha"))?;
+    if resposta.trim() != t("senha.confirmacao") {
+        bail!("{}", t("senha.cancelada"));
     }
 
     let pre_resp = http
@@ -1114,18 +1231,12 @@ async fn cmd_conta_trocar_senha(http: &reqwest::Client, totp: Option<String>) ->
         .send()
         .await?;
     if !pre_resp.status().is_success() {
-        bail!(
-            "Falha ao consultar parâmetros de login ({}).",
-            pre_resp.status()
-        );
+        bail!("{}", tr!("login.prelogin", status = pre_resp.status()));
     }
     let pre_json: serde_json::Value = pre_resp.json().await?;
     let user_id: Uuid = serde_json::from_value(pre_json["user_id"].clone())?;
     if user_id != sess.user_id {
-        bail!(
-            "O servidor respondeu com outra conta para {}; nada foi enviado.",
-            sess.email
-        );
+        bail!("{}", tr!("login.outra_conta", email = sess.email));
     }
     let kdf: KdfParams = serde_json::from_value(pre_json["kdf"].clone())?;
     let (auth_key, _kek) = derive_account_keys(&atual, user_id, &kdf)?;
@@ -1133,19 +1244,19 @@ async fn cmd_conta_trocar_senha(http: &reqwest::Client, totp: Option<String>) ->
         prepare_password_change(&keyset, user_id, &atual, &nova, &kdf, &sess.email, &nome)
             .map_err(|e| match e {
                 PasswordChangeError::SameAsCurrent => {
-                    anyhow::anyhow!("A senha nova é igual à atual. Nada foi trocado.")
+                    anyhow::anyhow!("{}", t("senha.igual"))
                 }
                 PasswordChangeError::Weak(problemas) => {
                     let motivos: Vec<&str> =
                         problemas.iter().map(|p| motivo_senha_fraca(*p)).collect();
-                    anyhow::anyhow!("Senha mestra nova fraca. {}", motivos.join(" "))
+                    anyhow::anyhow!("{}", tr!("senha.nova_fraca", motivos = motivos.join(" ")))
                 }
                 PasswordChangeError::Core(core) => anyhow::Error::from(core),
             })?;
 
     let codigo = match totp {
         Some(c) => c,
-        None => read_line_prompt("Código do app autenticador: ")?,
+        None => read_line_prompt(t("prompt.codigo_app"))?,
     };
     let resp = http
         .post(format!("{}/api/v1/auth/password/change", sess.server_url))
@@ -1159,12 +1270,10 @@ async fn cmd_conta_trocar_senha(http: &reqwest::Client, totp: Option<String>) ->
         }))
         .send()
         .await?;
-    let body = corpo_ou_erro(resp, "Falha ao trocar a senha mestra").await?;
+    let body = corpo_ou_erro(resp, t("senha.falha_trocar")).await?;
     let outras = body["other_sessions_ended"].as_u64().unwrap_or(0);
-    println!("Senha mestra trocada. Esta sessão continua aberta.");
-    println!(
-        "Outras sessões encerradas: {outras}. Nos outros aparelhos, entre de novo com a senha nova."
-    );
+    println!("{}", t("senha.trocada"));
+    println!("{}", tr!("senha.outras_sessoes", outras = outras));
     Ok(())
 }
 
@@ -1194,7 +1303,7 @@ async fn fetch_decrypted_vaults(
     if !resp.status().is_success() {
         let status = resp.status();
         let body: serde_json::Value = resp.json().await.unwrap_or_default();
-        return Err(falha_da_api("Erro ao listar vaults", status, &body));
+        return Err(falha_da_api(t("vault.falha_listar"), status, &body));
     }
     let body: serde_json::Value = resp.json().await?;
     let list: Vec<VaultListEntry> = serde_json::from_value(body["vaults"].clone())?;
@@ -1238,7 +1347,7 @@ async fn resolve_vault_id(
             return Ok(entry.vault_id);
         }
     }
-    bail!("Vault '{name_or_id}' não encontrado.");
+    bail!("{}", tr!("vault.nao_encontrado", name_or_id = name_or_id));
 }
 
 async fn fetch_snapshot(
@@ -1255,7 +1364,7 @@ async fn fetch_snapshot(
         .send()
         .await?;
     if !resp.status().is_success() {
-        bail!("Falha ao obter snapshot do vault (HTTP {}).", resp.status());
+        bail!("{}", tr!("vault.falha_snapshot", status = resp.status()));
     }
     Ok(resp.json().await?)
 }
@@ -1273,14 +1382,15 @@ async fn open_trusted_vault(
     let trusted = verify_vault_for_user(&snap, sess.user_id, keyset, store.get(vault_id), None)
         .map_err(|e| explain_trust_error(e, vault_id))?;
     if trusted.anchor == AnchorSource::FirstUse {
+        eprintln!("{}", tr!("confianca.primeiro_acesso", vault_id = vault_id));
         eprintln!(
-            "Primeiro acesso ao vault compartilhado {vault_id} neste aparelho: a chave do dono foi fixada."
+            "{}",
+            tr!(
+                "confianca.fingerprint_dono",
+                fingerprint = trusted.owner_fingerprint.as_deref().unwrap_or("-")
+            )
         );
-        eprintln!(
-            "  Impressão digital do dono: {}",
-            trusted.owner_fingerprint.as_deref().unwrap_or("-")
-        );
-        eprintln!("  Confira esses dígitos com o dono por outro canal.");
+        eprintln!("{}", t("confianca.conferir"));
     }
     store.put(trusted.pin.clone());
     save_trust_store(&store)?;
@@ -1290,18 +1400,20 @@ async fn open_trusted_vault(
 fn explain_trust_error(err: CoreError, vault_id: Uuid) -> anyhow::Error {
     match err {
         CoreError::OwnerKeyChanged { pinned, presented } => anyhow::anyhow!(
-            "ALERTA: a chave do dono do vault {vault_id} mudou.\n  \
-             Impressão digital fixada:   {pinned}\n  \
-             Impressão digital recebida: {presented}\n\
-             Nada foi lido nem gravado. Confirme a troca com o dono por outro canal; se ela for \
-             legítima, rode `coffre vault confiar {vault_id}`."
+            "{}",
+            tr!(
+                "confianca.chave_mudou_dica",
+                vault_id = vault_id,
+                pinned = pinned,
+                presented = presented
+            )
         ),
-        CoreError::RollbackDetected => anyhow::anyhow!(
-            "ALERTA: o servidor devolveu o vault {vault_id} numa versão mais antiga que a já vista \
-             neste aparelho (possível volta no tempo). Nada foi lido nem gravado."
-        ),
+        CoreError::RollbackDetected => {
+            anyhow::anyhow!("{}", tr!("confianca.rollback", vault_id = vault_id))
+        }
         other => anyhow::anyhow!(
-            "ALERTA: o vault {vault_id} não passou na verificação criptográfica: {other}"
+            "{}",
+            tr!("confianca.criptografia", vault_id = vault_id, other = other)
         ),
     }
 }
@@ -1329,40 +1441,36 @@ async fn cmd_vault_trust(http: &reqwest::Client, vault_ref: &str) -> Result<()> 
     let snap = fetch_snapshot(http, &sess, vault_id).await?;
     let mut store = load_trust_store(sess.user_id)?;
 
-    let presented = match verify_vault_for_user(
-        &snap,
-        sess.user_id,
-        &keyset,
-        store.get(vault_id),
-        None,
-    ) {
-        Ok(trusted) => {
-            store.put(trusted.pin.clone());
-            save_trust_store(&store)?;
-            println!(
-                "Nada a confirmar: a chave do dono do vault {vault_id} é a mesma já fixada ({}).",
-                trusted.owner_fingerprint.as_deref().unwrap_or("-")
-            );
-            return Ok(());
-        }
-        Err(CoreError::OwnerKeyChanged { pinned, presented }) => {
-            eprintln!("ALERTA: a chave do dono do vault {vault_id} mudou.");
-            eprintln!("  Impressão digital fixada:   {pinned}");
-            eprintln!("  Impressão digital recebida: {presented}");
-            presented
-        }
-        Err(other) => return Err(explain_trust_error(other, vault_id)),
-    };
+    let presented =
+        match verify_vault_for_user(&snap, sess.user_id, &keyset, store.get(vault_id), None) {
+            Ok(trusted) => {
+                store.put(trusted.pin.clone());
+                save_trust_store(&store)?;
+                println!(
+                    "{}",
+                    tr!(
+                        "confianca.mesma_chave",
+                        vault_id = vault_id,
+                        fingerprint = trusted.owner_fingerprint.as_deref().unwrap_or("-")
+                    )
+                );
+                return Ok(());
+            }
+            Err(CoreError::OwnerKeyChanged { pinned, presented }) => {
+                eprintln!("{}", tr!("confianca.chave_mudou", vault_id = vault_id));
+                eprintln!("{}", tr!("confianca.fixada", pinned = pinned));
+                eprintln!("{}", tr!("confianca.recebida", presented = presented));
+                presented
+            }
+            Err(other) => return Err(explain_trust_error(other, vault_id)),
+        };
 
-    eprint!(
-        "Só continue se o dono confirmou a nova impressão digital por outro canal.\n\
-         Digite os 4 últimos caracteres da impressão digital RECEBIDA para confiar nela: "
-    );
+    eprint!("{}", t("prompt.confiar"));
     io::stderr().flush()?;
     let mut typed = String::new();
     io::stdin().lock().read_line(&mut typed)?;
     if !verify_fingerprint_last4(&presented, &typed) {
-        bail!("Os 4 últimos caracteres não conferem. Nada foi alterado.");
+        bail!("{}", t("confianca.nao_confere"));
     }
 
     let trusted = verify_vault_for_user(
@@ -1375,7 +1483,14 @@ async fn cmd_vault_trust(http: &reqwest::Client, vault_ref: &str) -> Result<()> 
     .map_err(|e| explain_trust_error(e, vault_id))?;
     store.put(trusted.pin.clone());
     save_trust_store(&store)?;
-    println!("Nova chave do dono fixada para o vault {vault_id}: {presented}");
+    println!(
+        "{}",
+        tr!(
+            "confianca.nova_chave",
+            vault_id = vault_id,
+            presented = presented
+        )
+    );
     Ok(())
 }
 
@@ -1431,7 +1546,7 @@ async fn cmd_vault_create(http: &reqwest::Client, nome: &str, tipo: VaultKindArg
     if !resp.status().is_success() {
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("Falha ao criar vault (HTTP {st}): {txt}");
+        bail!("{}", tr!("vault.falha_criar", st = st, txt = txt));
     }
 
     let mut store = load_trust_store(sess.user_id)?;
@@ -1446,7 +1561,7 @@ async fn cmd_vault_create(http: &reqwest::Client, nome: &str, tipo: VaultKindArg
     });
     save_trust_store(&store)?;
 
-    println!("Vault '{nome}' criado ({vault_id}).");
+    println!("{}", tr!("vault.criado", nome = nome, vault_id = vault_id));
     Ok(())
 }
 
@@ -1457,8 +1572,16 @@ async fn cmd_vault_ls(http: &reqwest::Client) -> Result<()> {
 
     for (v, nome) in vaults {
         println!(
-            "{}\t{}\t{}\tpapel={}\trev={}\tkv={}",
-            v.vault_id, nome, v.kind, v.role, v.current_revision, v.key_version
+            "{}",
+            tr!(
+                "vault.linha",
+                id = v.vault_id,
+                nome = nome,
+                tipo = v.kind,
+                papel = v.role,
+                revisao = v.current_revision,
+                versao_chave = v.key_version
+            )
         );
     }
     Ok(())
@@ -1475,9 +1598,9 @@ async fn cmd_vault_rm(http: &reqwest::Client, vault_ref: &str) -> Result<()> {
         .send()
         .await?;
     if !resp.status().is_success() {
-        bail!("Falha ao remover vault (HTTP {}).", resp.status());
+        bail!("{}", tr!("vault.falha_remover", status = resp.status()));
     }
-    println!("Vault {vault_id} removido.");
+    println!("{}", tr!("vault.removido", vault_id = vault_id));
     Ok(())
 }
 
@@ -1547,7 +1670,7 @@ async fn cmd_item_set(http: &reqwest::Client, vault_ref: &str, chave: &str) -> R
     if !resp.status().is_success() {
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("Falha ao gravar item (HTTP {st}): {txt}");
+        bail!("{}", tr!("item.falha_gravar", st = st, txt = txt));
     }
     record_local_write(
         &sess,
@@ -1557,11 +1680,20 @@ async fn cmd_item_set(http: &reqwest::Client, vault_ref: &str, chave: &str) -> R
         trusted.roster_version(),
     )?;
 
-    println!("Segredo '{chave}' gravado (v{next_ver}).");
+    println!(
+        "{}",
+        tr!("item.gravado", chave = chave, next_ver = next_ver)
+    );
     Ok(())
 }
 
-async fn cmd_item_get(http: &reqwest::Client, vault_ref: &str, chave: &str) -> Result<()> {
+async fn cmd_item_get(
+    http: &reqwest::Client,
+    vault_ref: &str,
+    chave: &str,
+    reveal: bool,
+) -> Result<()> {
+    exigir_terminal(reveal, io::stdout().is_terminal())?;
     let sess = load_session()?;
     let keyset = session_keyset(&sess)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
@@ -1572,7 +1704,7 @@ async fn cmd_item_get(http: &reqwest::Client, vault_ref: &str, chave: &str) -> R
         .items
         .iter()
         .find(|i| i.payload.nome == chave)
-        .with_context(|| format!("Segredo '{chave}' não encontrado."))?;
+        .with_context(|| tr!("item.nao_encontrado", chave = chave))?;
     println!("{}", item.payload.valor);
     Ok(())
 }
@@ -1608,7 +1740,7 @@ async fn cmd_item_rm(http: &reqwest::Client, vault_ref: &str, chave: &str) -> Re
         .items
         .iter()
         .find(|i| i.payload.nome == chave)
-        .with_context(|| format!("Segredo '{chave}' não encontrado."))?;
+        .with_context(|| tr!("item.nao_encontrado", chave = chave))?;
 
     let entries: Vec<ManifestItemEntry> = old_manifest
         .items
@@ -1642,7 +1774,7 @@ async fn cmd_item_rm(http: &reqwest::Client, vault_ref: &str, chave: &str) -> Re
         .send()
         .await?;
     if !resp.status().is_success() {
-        bail!("Falha ao remover segredo (HTTP {}).", resp.status());
+        bail!("{}", tr!("item.falha_remover", status = resp.status()));
     }
     record_local_write(
         &sess,
@@ -1651,7 +1783,7 @@ async fn cmd_item_rm(http: &reqwest::Client, vault_ref: &str, chave: &str) -> Re
         dec.key_version,
         trusted.roster_version(),
     )?;
-    println!("Segredo '{chave}' removido.");
+    println!("{}", tr!("item.removido", chave = chave));
     Ok(())
 }
 
@@ -1667,7 +1799,7 @@ async fn cmd_item_history(http: &reqwest::Client, vault_ref: &str, chave: &str) 
         .items
         .iter()
         .find(|i| i.payload.nome == chave)
-        .with_context(|| format!("Segredo '{chave}' não encontrado."))?;
+        .with_context(|| tr!("item.nao_encontrado", chave = chave))?;
 
     let resp = http
         .get(format!(
@@ -1678,7 +1810,7 @@ async fn cmd_item_history(http: &reqwest::Client, vault_ref: &str, chave: &str) 
         .send()
         .await?;
     if !resp.status().is_success() {
-        bail!("Erro ao consultar histórico (HTTP {}).", resp.status());
+        bail!("{}", tr!("item.falha_historico", status = resp.status()));
     }
     let body: serde_json::Value = resp.json().await?;
     if let Some(arr) = body["versions"].as_array() {
@@ -1689,12 +1821,12 @@ async fn cmd_item_history(http: &reqwest::Client, vault_ref: &str, chave: &str) 
             let status = if kv == dec.key_version {
                 let ct = v["ciphertext"].as_str().unwrap_or("");
                 if decrypt_item(vk, vault_id, target.id, ver, kv, ct).is_ok() {
-                    "verificado"
+                    t("item.verificado")
                 } else {
-                    "inválido"
+                    t("item.invalido")
                 }
             } else {
-                "chave anterior"
+                t("item.chave_anterior")
             };
             println!("v{ver}\tkv={kv}\t{created}\t({status})");
         }
@@ -1707,7 +1839,7 @@ async fn cmd_app_create(http: &reqwest::Client, vault_ref: &str, nome: &str) -> 
     let keyset = session_keyset(&sess)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    require_owner(&trusted, &sess, "registrar aplicações")?;
+    require_owner(&trusted, &sess, t("acao.registrar_apps"))?;
     let vk = &trusted.vault_key;
     let dec = &trusted.snapshot;
 
@@ -1755,7 +1887,7 @@ async fn cmd_app_create(http: &reqwest::Client, vault_ref: &str, nome: &str) -> 
     if !resp.status().is_success() {
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("Falha ao registrar aplicação (HTTP {st}): {txt}");
+        bail!("{}", tr!("app.falha_registrar", st = st, txt = txt));
     }
     record_local_write(
         &sess,
@@ -1766,9 +1898,7 @@ async fn cmd_app_create(http: &reqwest::Client, vault_ref: &str, nome: &str) -> 
     )?;
 
     let tok = creds.to_token();
-    eprintln!(
-        "Aplicação '{nome}' criada ({app_id}). Guarde o token agora — ele não será mostrado novamente:"
-    );
+    eprintln!("{}", tr!("app.criada", nome = nome, app_id = app_id));
     println!("{}", *tok);
     Ok(())
 }
@@ -1776,9 +1906,7 @@ async fn cmd_app_create(http: &reqwest::Client, vault_ref: &str, nome: &str) -> 
 /// Alterações na lista de membros e aplicações exigem a chave do dono, que é quem a assina.
 fn require_owner(trusted: &TrustedVault, sess: &StoredCliSession, acao: &str) -> Result<()> {
     if !trusted.is_owner(sess.user_id) {
-        bail!(
-            "Somente o dono do vault pode {acao}: a lista de membros e aplicações é assinada pela chave do dono."
-        );
+        bail!("{}", tr!("confianca.somente_dono", acao = acao));
     }
     Ok(())
 }
@@ -1794,15 +1922,15 @@ async fn cmd_app_ls(http: &reqwest::Client, vault_ref: &str) -> Result<()> {
         .send()
         .await?;
     if !resp.status().is_success() {
-        bail!("Erro ao listar aplicações (HTTP {}).", resp.status());
+        bail!("{}", tr!("app.falha_listar", status = resp.status()));
     }
     let body: serde_json::Value = resp.json().await?;
     if let Some(apps) = body["apps"].as_array() {
         for a in apps {
             let state = if a["revoked_at"].is_null() {
-                "ativa"
+                t("app.ativa")
             } else {
-                "revogada"
+                t("app.revogada")
             };
             println!(
                 "{}\t{}\t{}\tkv={}",
@@ -1833,7 +1961,7 @@ async fn build_rotation_payload(
     exclude_user_id: Option<Uuid>,
     exclude_app_id: Option<Uuid>,
 ) -> Result<(serde_json::Value, RotationOutcome)> {
-    require_owner(trusted, sess, "girar a chave do vault")?;
+    require_owner(trusted, sess, t("acao.girar_chave"))?;
     let dec = &trusted.snapshot;
     let vault_id = dec.vault_id;
 
@@ -1865,10 +1993,7 @@ async fn build_rotation_payload(
     )?;
     for aid in &active_apps {
         if Some(*aid) != exclude_app_id && plan.roster.find_app(*aid).is_none() {
-            eprintln!(
-                "Aviso: a aplicação {aid} aparece ativa no servidor, mas não está na lista assinada \
-                 pelo dono e não recebe a nova chave. Se ela for legítima, recrie-a com `coffre app create`."
-            );
+            eprintln!("{}", tr!("app.nao_assinada", aid = aid));
         }
     }
 
@@ -1970,7 +2095,7 @@ async fn cmd_app_revoke(http: &reqwest::Client, vault_ref: &str, nome_ou_id: &st
     let keyset = session_keyset(&sess)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    require_owner(&trusted, &sess, "revogar aplicações")?;
+    require_owner(&trusted, &sess, t("acao.revogar_apps"))?;
 
     let apps_resp: serde_json::Value = http
         .get(format!("{}/api/v1/vaults/{vault_id}/apps", sess.server_url))
@@ -1992,7 +2117,7 @@ async fn cmd_app_revoke(http: &reqwest::Client, vault_ref: &str, nome_ou_id: &st
         }
     }
     let app_id =
-        target_app_id.with_context(|| format!("Aplicação ativa '{nome_ou_id}' não encontrada."))?;
+        target_app_id.with_context(|| tr!("app.nao_encontrada", nome_ou_id = nome_ou_id))?;
 
     let (rotation, outcome) =
         build_rotation_payload(http, &sess, &keyset, &trusted, None, Some(app_id)).await?;
@@ -2009,7 +2134,7 @@ async fn cmd_app_revoke(http: &reqwest::Client, vault_ref: &str, nome_ou_id: &st
     if !resp.status().is_success() {
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("Falha ao revogar aplicação (HTTP {st}): {txt}");
+        bail!("{}", tr!("app.falha_revogar", st = st, txt = txt));
     }
     record_local_write(
         &sess,
@@ -2020,8 +2145,12 @@ async fn cmd_app_revoke(http: &reqwest::Client, vault_ref: &str, nome_ou_id: &st
     )?;
 
     println!(
-        "Aplicação {app_id} revogada e chave do vault rotacionada para v{}.",
-        outcome.key_version
+        "{}",
+        tr!(
+            "app.revogada",
+            app_id = app_id,
+            versao = outcome.key_version
+        )
     );
     Ok(())
 }
@@ -2037,7 +2166,7 @@ async fn cmd_member_invite(
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     // Verifica o vault antes de convidar (e fixa a âncora, se for o primeiro uso).
     let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    require_owner(&trusted, &sess, "convidar pessoas")?;
+    require_owner(&trusted, &sess, t("acao.convidar"))?;
 
     let resp = http
         .post(format!(
@@ -2054,7 +2183,7 @@ async fn cmd_member_invite(
     if !resp.status().is_success() {
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("Falha ao enviar convite (HTTP {st}): {txt}");
+        bail!("{}", tr!("membro.falha_convidar", st = st, txt = txt));
     }
 
     // O papel escolhido fica guardado aqui; na confirmação ele vale mais que o do servidor.
@@ -2063,8 +2192,12 @@ async fn cmd_member_invite(
     save_trust_store(&store)?;
 
     println!(
-        "Convite registrado para {email} com papel '{}'. Confirme com `coffre member confirm` após o cadastro.",
-        papel.as_api_str()
+        "{}",
+        tr!(
+            "membro.convidado",
+            email = email,
+            papel = papel.as_api_str()
+        )
     );
     Ok(())
 }
@@ -2079,7 +2212,7 @@ async fn cmd_member_confirm(
     let keyset = session_keyset(&sess)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    require_owner(&trusted, &sess, "confirmar membros")?;
+    require_owner(&trusted, &sess, t("acao.confirmar"))?;
 
     let lookup_resp = http
         .get(format!("{}/api/v1/users/lookup", sess.server_url))
@@ -2088,19 +2221,19 @@ async fn cmd_member_confirm(
         .send()
         .await?;
     if !lookup_resp.status().is_success() {
-        bail!("Conta '{email}' não encontrada.");
+        bail!("{}", tr!("membro.conta_ausente", email = email));
     }
     let user_info: serde_json::Value = lookup_resp.json().await?;
     let member_id: Uuid = serde_json::from_value(user_info["user_id"].clone())?;
     if member_id == sess.user_id {
-        bail!("Você já é a dona ou o dono deste vault.");
+        bail!("{}", t("membro.ja_dono"));
     }
     let enc_pub_env = user_info["enc_public_key"]
         .as_str()
-        .context("enc_public_key ausente")?;
+        .context(t("api.sem_enc_public_key"))?;
     let sign_pub_env = user_info["sign_public_key"]
         .as_str()
-        .context("sign_public_key ausente")?;
+        .context(t("api.sem_sign_public_key"))?;
 
     // A impressão digital é calculada aqui, a partir das chaves que vão ser seladas e assinadas.
     // A que o servidor informa serve só para avisar de divergência.
@@ -2109,20 +2242,17 @@ async fn cmd_member_confirm(
         && !fingerprints_match(server_fp, &fp)
     {
         eprintln!(
-            "ALERTA: a impressão digital informada pelo servidor ({server_fp}) não corresponde às \
-             chaves entregues. Vale a impressão digital calculada abaixo."
+            "{}",
+            tr!("membro.fingerprint_divergente", server_fp = server_fp)
         );
     }
 
     let store = load_trust_store(sess.user_id)?;
     let role = match papel {
         Some(p) => p.as_role(),
-        None => store.invite_role(vault_id, email).with_context(|| {
-            format!(
-                "O papel do convite de {email} não foi registrado neste aparelho. \
-                 Informe --papel viewer|editor|admin."
-            )
-        })?,
+        None => store
+            .invite_role(vault_id, email)
+            .with_context(|| tr!("membro.papel_ausente", email = email))?,
     };
     let invites_resp: serde_json::Value = http
         .get(format!(
@@ -2135,35 +2265,48 @@ async fn cmd_member_confirm(
         .json()
         .await
         .unwrap_or_default();
-    let server_role = invites_resp["invites"].as_array().and_then(|arr| {
-        arr.iter()
-            .find(|i| {
-                i["email"]
-                    .as_str()
-                    .map(|e| e.eq_ignore_ascii_case(email))
-                    .unwrap_or(false)
-            })
-            .and_then(|i| i["role"].as_str())
-    });
+    let convites_da_pessoa: Vec<&serde_json::Value> = invites_resp["invites"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter(|i| {
+                    i["email"]
+                        .as_str()
+                        .is_some_and(|e| e.eq_ignore_ascii_case(email))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // O servidor só confirma quem aceitou um convite no prazo; avisar antes de pedir os 4
+    // caracteres. Vale o convite mais recente (a lista vem do mais novo para o mais antigo): quem
+    // foi removido e convidado de novo tem de aceitar o convite novo, porque a remoção venceu o
+    // antigo. O prazo, a CLI deixa para o servidor.
+    if convites_da_pessoa
+        .first()
+        .is_some_and(|i| i["accepted_at"].is_null())
+    {
+        bail!("{}", tr!("membro.nao_aceito", email = email));
+    }
+    let server_role = convites_da_pessoa.first().and_then(|i| i["role"].as_str());
     if let Some(sr) = server_role
         && sr != role.as_str()
     {
         eprintln!(
-            "Aviso: o servidor informa o papel '{sr}' para este convite; vale o papel '{}' escolhido neste aparelho.",
-            role.as_str()
+            "{}",
+            tr!("membro.papel_divergente", sr = sr, papel = role.as_str())
         );
     }
 
-    eprintln!("Membro: {email}");
-    eprintln!("Papel:  {}", role.as_str());
-    eprintln!("Impressão digital (calculada localmente):");
+    eprintln!("{}", tr!("membro.email", email = email));
+    eprintln!("{}", tr!("membro.papel", papel = role.as_str()));
+    eprintln!("{}", t("membro.fingerprint"));
     eprintln!("  {fp}");
-    eprint!("Digite os 4 últimos caracteres hexadecimais para confirmar: ");
+    eprint!("{}", t("prompt.confirmar_fingerprint"));
     io::stderr().flush()?;
     let mut typed = String::new();
     io::stdin().lock().read_line(&mut typed)?;
     if !verify_fingerprint_last4(&fp, &typed) {
-        bail!("Os 4 últimos caracteres não conferem com a impressão digital. Operação cancelada.");
+        bail!("{}", t("membro.fingerprint_invalido"));
     }
 
     let vk = &trusted.vault_key;
@@ -2211,7 +2354,7 @@ async fn cmd_member_confirm(
     if !resp.status().is_success() {
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("Falha ao confirmar membro (HTTP {st}): {txt}");
+        bail!("{}", tr!("membro.falha_confirmar", st = st, txt = txt));
     }
 
     let mut store = load_trust_store(sess.user_id)?;
@@ -2221,7 +2364,10 @@ async fn cmd_member_confirm(
     }
     save_trust_store(&store)?;
 
-    println!("Membro {email} confirmado com papel '{}'.", role.as_str());
+    println!(
+        "{}",
+        tr!("membro.confirmado", email = email, papel = role.as_str())
+    );
     Ok(())
 }
 
@@ -2230,7 +2376,7 @@ async fn cmd_member_rm(http: &reqwest::Client, vault_ref: &str, email: &str) -> 
     let keyset = session_keyset(&sess)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    require_owner(&trusted, &sess, "remover membros")?;
+    require_owner(&trusted, &sess, t("acao.remover"))?;
 
     let members_resp: serde_json::Value = http
         .get(format!(
@@ -2254,17 +2400,19 @@ async fn cmd_member_rm(http: &reqwest::Client, vault_ref: &str, email: &str) -> 
             })
         })
         .and_then(|m| serde_json::from_value::<Uuid>(m["user_id"].clone()).ok())
-        .with_context(|| format!("Membro ativo '{email}' não encontrado no vault."))?;
+        .with_context(|| tr!("membro.nao_encontrado", email = email))?;
     let signed = trusted
         .roster
         .as_ref()
         .and_then(|r| r.find_member(target_uid))
-        .with_context(|| {
-            format!("O membro '{email}' não consta da lista assinada pelo dono deste vault.")
-        })?;
+        .with_context(|| tr!("membro.nao_assinado", email = email))?;
     eprintln!(
-        "Removendo {email} (impressão digital na lista assinada: {}).",
-        compute_fingerprint_from_envelopes(&signed.enc_pub, &signed.sign_pub)?
+        "{}",
+        tr!(
+            "membro.removendo",
+            email = email,
+            fingerprint = compute_fingerprint_from_envelopes(&signed.enc_pub, &signed.sign_pub)?
+        )
     );
 
     let (rotation, outcome) =
@@ -2282,7 +2430,7 @@ async fn cmd_member_rm(http: &reqwest::Client, vault_ref: &str, email: &str) -> 
     if !resp.status().is_success() {
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        bail!("Falha ao remover membro (HTTP {st}): {txt}");
+        bail!("{}", tr!("membro.falha_remover", st = st, txt = txt));
     }
     record_local_write(
         &sess,
@@ -2293,10 +2441,32 @@ async fn cmd_member_rm(http: &reqwest::Client, vault_ref: &str, email: &str) -> 
     )?;
 
     println!(
-        "Membro {email} removido e chave do vault rotacionada para v{}.",
-        outcome.key_version
+        "{}",
+        tr!(
+            "membro.removido",
+            email = email,
+            versao = outcome.key_version
+        )
     );
     Ok(())
+}
+
+/// O SDK tem códigos estáveis; o texto visível pertence ao catálogo da CLI.
+fn erro_do_sdk(erro: coffrebox::Error) -> anyhow::Error {
+    erro_sdk_por_codigo(erro.code())
+}
+
+fn erro_sdk_por_codigo(codigo: &str) -> anyhow::Error {
+    let mensagem = match codigo {
+        "COFFREBOX_NOT_FOUND"
+        | "COFFREBOX_REVOKED"
+        | "COFFREBOX_OFFLINE"
+        | "COFFREBOX_TAMPERED"
+        | "COFFREBOX_STALE_CACHE"
+        | "COFFREBOX_INVALID_CONFIG" => t(&format!("app.erros_sdk.{codigo}")).to_string(),
+        _ => tr!("app.erros_sdk.desconhecido", codigo = codigo),
+    };
+    anyhow::anyhow!("{}", tr!("app.modo_falhou", e = mensagem))
 }
 
 async fn load_secrets_for_exec(
@@ -2304,10 +2474,8 @@ async fn load_secrets_for_exec(
     vault_opt: Option<&str>,
 ) -> Result<BTreeMap<String, String>> {
     if std::env::var("COFFREBOX_TOKEN").is_ok() {
-        let client = coffrebox::Client::from_env()
-            .await
-            .map_err(|e| anyhow::anyhow!("Modo aplicação falhou: {e}"))?;
-        let all = client.all().await?;
+        let client = coffrebox::Client::from_env().await.map_err(erro_do_sdk)?;
+        let all = client.all().await.map_err(erro_do_sdk)?;
         let mut out = BTreeMap::new();
         for (k, v) in all {
             out.insert(k, v.expose_secret().to_string());
@@ -2315,7 +2483,7 @@ async fn load_secrets_for_exec(
         return Ok(out);
     }
 
-    let vault_ref = vault_opt.context("Informe --vault NOME_OU_ID (ou defina COFFREBOX_TOKEN).")?;
+    let vault_ref = vault_opt.context(t("execucao.vault"))?;
     let sess = load_session()?;
     let keyset = session_keyset(&sess)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
@@ -2335,7 +2503,7 @@ async fn cmd_run(
     comando: &[String],
 ) -> Result<()> {
     let secrets = load_secrets_for_exec(http, vault_opt).await?;
-    let (prog, args) = comando.split_first().context("Comando vazio")?;
+    let (prog, args) = comando.split_first().context(t("execucao.vazio"))?;
 
     let mut cmd = ProcessCommand::new(prog);
     // O token do acesso abre o cofre inteiro a qualquer hora: o programa recebe só os segredos
@@ -2348,13 +2516,13 @@ async fn cmd_run(
     {
         use std::os::unix::process::CommandExt;
         let erro = cmd.exec();
-        Err(erro).with_context(|| format!("Falha ao executar '{prog}'"))
+        Err(erro).with_context(|| tr!("execucao.falha", prog = prog))
     }
     #[cfg(not(unix))]
     {
         let status = cmd
             .status()
-            .with_context(|| format!("Falha ao executar '{prog}'"))?;
+            .with_context(|| tr!("execucao.falha", prog = prog))?;
         std::process::exit(status.code().unwrap_or(1));
     }
 }
@@ -2363,11 +2531,11 @@ async fn cmd_env(
     http: &reqwest::Client,
     vault_opt: Option<&str>,
     formato: EnvFormatArg,
+    reveal: bool,
 ) -> Result<()> {
+    exigir_terminal(reveal, io::stdout().is_terminal())?;
     let secrets = load_secrets_for_exec(http, vault_opt).await?;
-    eprintln!(
-        "AVISO: imprimindo segredos em TEXTO CLARO na saída padrão. Evite redirecionar para arquivos sem cifragem."
-    );
+    eprintln!("{}", t("saida.aviso"));
 
     match formato {
         EnvFormatArg::Json => {
@@ -2391,11 +2559,37 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
 
+    fn parse<const N: usize>(args: [&str; N]) -> Result<Cli, clap::Error> {
+        let m = i18n::comando(i18n::Idioma::PtBr).try_get_matches_from(args)?;
+        Cli::from_arg_matches(&m)
+    }
+
+    #[test]
+    fn terminal_sem_reveal_permite_saida() {
+        assert!(exigir_terminal(false, true).is_ok());
+    }
+
+    #[test]
+    fn terminal_com_reveal_permite_saida() {
+        assert!(exigir_terminal(true, true).is_ok());
+    }
+
+    #[test]
+    fn fora_do_terminal_com_reveal_permite_saida() {
+        assert!(exigir_terminal(true, false).is_ok());
+    }
+
+    #[test]
+    fn fora_do_terminal_sem_reveal_recusa_com_erro_tipado() {
+        let erro = exigir_terminal(false, false).unwrap_err();
+        assert!(erro.downcast_ref::<SaidaRecusada>().is_some());
+    }
+
     #[test]
     fn definicao_clap_completa_eh_valida_e_set_nao_aceita_valor_posicional() {
         Cli::command().debug_assert();
         // `coffre set VAULT CHAVE VALOR_PROIBIDO` deve ser rejeitado pelo parser!
-        let parsed = Cli::try_parse_from(["coffre", "set", "meu-vault", "DATABASE_URL", "segredo"]);
+        let parsed = parse(["coffre", "set", "meu-vault", "DATABASE_URL", "segredo"]);
         assert!(
             parsed.is_err(),
             "`coffre set` jamais pode aceitar o valor do segredo como argumento de linha de comando"
@@ -2405,11 +2599,11 @@ mod tests {
     #[test]
     fn comandos_da_conta_nao_aceitam_a_senha_mestra_na_linha_de_comando() {
         for sub in ["novos-codigos", "trocar-autenticador", "rotacionar-segredo"] {
-            let parsed = Cli::try_parse_from(["coffre", "conta", sub, "--senha", "x"]);
+            let parsed = parse(["coffre", "conta", sub, "--senha", "x"]);
             assert!(parsed.is_err(), "`coffre conta {sub}` aceitou --senha");
-            assert!(Cli::try_parse_from(["coffre", "conta", sub, "--totp", "123456"]).is_ok());
+            assert!(parse(["coffre", "conta", sub, "--totp", "123456"]).is_ok());
         }
-        let ambos = Cli::try_parse_from([
+        let ambos = parse([
             "coffre",
             "conta",
             "trocar-autenticador",
@@ -2420,8 +2614,7 @@ mod tests {
         ]);
         assert!(ambos.is_err(), "código do app e de recuperação juntos");
         assert!(
-            Cli::try_parse_from(["coffre", "conta", "novos-codigos", "--recuperacao", "X"])
-                .is_err(),
+            parse(["coffre", "conta", "novos-codigos", "--recuperacao", "X"]).is_err(),
             "gerar códigos novos não aceita um código de recuperação"
         );
     }

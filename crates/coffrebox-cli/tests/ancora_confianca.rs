@@ -49,7 +49,7 @@ async fn ataque_vault_proprio_assinado_pelo_atacante_e_recusado_no_get() {
     srv.route("GET", &snapshot_path(vault_id), 200, forjado.json());
 
     let run = coffre(
-        &["get", &vault_id.to_string(), "DATABASE_URL"],
+        &["get", "--reveal", &vault_id.to_string(), "DATABASE_URL"],
         None,
         &sess,
         &home,
@@ -152,7 +152,7 @@ async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_
 
     // Primeiro uso: a CLI fixa a chave da dona (TOFU) e lê normalmente.
     let primeiro = coffre(
-        &["get", &vault_id.to_string(), "API_KEY"],
+        &["get", "--reveal", &vault_id.to_string(), "API_KEY"],
         None,
         &sess,
         &home,
@@ -187,7 +187,7 @@ async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_
     srv.route("GET", &snapshot_path(vault_id), 200, forjado.json());
 
     let troca = coffre(
-        &["get", &vault_id.to_string(), "API_KEY"],
+        &["get", "--reveal", &vault_id.to_string(), "API_KEY"],
         None,
         &sess,
         &home,
@@ -220,7 +220,7 @@ async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_
     };
     srv.route("GET", &snapshot_path(vault_id), 200, outro_dono.json());
     let troca_dono = coffre(
-        &["get", &vault_id.to_string(), "API_KEY"],
+        &["get", "--reveal", &vault_id.to_string(), "API_KEY"],
         None,
         &sess,
         &home,
@@ -305,26 +305,15 @@ async fn vault_proprio_legitimo_continua_funcionando_e_token_usa_a_propria_chave
     let vault_id = new_id();
     let vk = VaultKey::generate().unwrap();
     let legitimo = SnapSpec {
-        vault_id,
-        owner_user_id: dona.id,
-        owner_signer: &dona.keys,
-        roster: Some(vec![dona.roster_entry(VaultRole::Owner)]),
-        roster_version: 1,
-        roster_apps: vec![],
-        writer: (dona.id, &dona.keys),
-        grantor: (dona.id, &dona.keys),
-        recipient: (dona.id, &dona.keys),
-        vk: &vk,
-        key_version: 1,
-        revision: 2,
         items: vec![(new_id(), 1, "DATABASE_URL", "postgres://legitimo")],
+        ..SnapSpec::da_dona(vault_id, &dona, &vk)
     };
     srv.route("GET", &snapshot_path(vault_id), 200, legitimo.json());
     let apps = format!("/api/v1/vaults/{vault_id}/apps");
     srv.route("POST", &apps, 201, json!({ "app_id": new_id() }));
 
     let get = coffre(
-        &["get", &vault_id.to_string(), "DATABASE_URL"],
+        &["get", "--reveal", &vault_id.to_string(), "DATABASE_URL"],
         None,
         &sess,
         &home,
@@ -382,7 +371,11 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
     };
     srv.route("GET", &snapshot_path(vault_id), 200, antes.json());
     let id = vault_id.to_string();
-    assert!(coffre(&["get", &id, "TOKEN"], None, &sess, &home).await.ok);
+    assert!(
+        coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home)
+            .await
+            .ok
+    );
 
     // A dona recriou as chaves; o servidor passa a entregar a lista assinada pela chave nova.
     let mut dona_nova = nova_chave_da_dona.roster_entry(VaultRole::Owner);
@@ -404,7 +397,7 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
     };
     srv.route("GET", &snapshot_path(vault_id), 200, depois.json());
 
-    let recusado = coffre(&["get", &id, "TOKEN"], None, &sess, &home).await;
+    let recusado = coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home).await;
     assert!(!recusado.ok);
     assert!(
         recusado.stderr.contains("a chave do dono do vault"),
@@ -427,7 +420,11 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
     )
     .await;
     assert!(!negado.ok, "confiar com dígitos errados precisa falhar");
-    assert!(!coffre(&["get", &id, "TOKEN"], None, &sess, &home).await.ok);
+    assert!(
+        !coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home)
+            .await
+            .ok
+    );
 
     let aceito = coffre(
         &["vault", "confiar", &id],
@@ -442,7 +439,7 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
         aceito.stderr
     );
 
-    let lido = coffre(&["get", &id, "TOKEN"], None, &sess, &home).await;
+    let lido = coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home).await;
     assert!(lido.ok, "{}", lido.stderr);
     assert_eq!(lido.stdout.trim(), "depois");
 }
