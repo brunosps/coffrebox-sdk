@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release, e.g. v0.1.0"
+        description: "Existing tag to release, e.g. cli-v0.3.0 (older releases: v0.2.0)"
         required: true
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
     steps:
       - name: Check the tag
         shell: bash
-        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must look like v1.2.3"; exit 1; }'
+        run: '[[ "$TAG" =~ ^(cli-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must look like cli-v1.2.3 or v1.2.3"; exit 1; }'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/tags/${{ inputs.tag }}
@@ -62,7 +62,8 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          name="coffre-${TAG#v}-$TARGET"
+          version="${TAG#cli-}"
+          name="coffre-${version#v}-$TARGET"
           mkdir pacote
           cp "target/$TARGET/release/coffre" LICENSE pacote/
           cp crates/coffrebox-cli/README.md pacote/README.md
@@ -71,7 +72,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $name = "coffre-$($env:TAG.TrimStart('v'))-$env:TARGET"
+          $name = "coffre-$($env:TAG -replace '^(cli-)?v', '')-$env:TARGET"
           New-Item -ItemType Directory pacote | Out-Null
           Copy-Item "target/$env:TARGET/release/coffre.exe", LICENSE pacote/
           Copy-Item crates/coffrebox-cli/README.md pacote/README.md
