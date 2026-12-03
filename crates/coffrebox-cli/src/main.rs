@@ -3,6 +3,7 @@
 #[macro_use]
 mod i18n;
 mod store;
+mod tela;
 
 use i18n::texto as t;
 
@@ -45,6 +46,36 @@ use crate::store::{
 };
 
 pub const EXIT_SAIDA_RECUSADA: i32 = 77; // EX_NOPERM (sysexits)
+
+/// Erro composto aqui com quebra de linha de propósito (dica de várias linhas). Os valores de fora
+/// dentro dele já passaram pelo `tr!`, que os deixa numa linha só.
+#[derive(Debug)]
+struct TextoLocal(String);
+
+impl std::fmt::Display for TextoLocal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TextoLocal {}
+
+/// A cadeia de erro para o terminal, como `{erro:#}`. Cada elo sai numa linha só (`tela::linha`):
+/// um erro do serde ou do reqwest pode trazer texto do servidor. Só um `TextoLocal` mantém a quebra
+/// de linha.
+fn erro_para_tela(erro: &anyhow::Error) -> String {
+    erro.chain()
+        .map(|elo| {
+            let texto = elo.to_string();
+            if elo.is::<TextoLocal>() {
+                tela::texto(&texto).into_owned()
+            } else {
+                tela::linha(&texto).into_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(": ")
+}
 
 #[derive(Debug)]
 struct SaidaRecusada;
@@ -371,7 +402,10 @@ async fn main() -> std::process::ExitCode {
             std::process::ExitCode::from(EXIT_SAIDA_RECUSADA as u8)
         }
         Err(erro) => {
-            eprintln!("{}", tr!("erros.execucao", erro = format!("{erro:#}")));
+            eprintln!(
+                "{}",
+                tr_texto!("erros.execucao", erro = erro_para_tela(&erro))
+            );
             std::process::ExitCode::FAILURE
         }
     }
@@ -581,9 +615,9 @@ async fn cmd_signup(http: &reqwest::Client, server: &str, email: &str, nome: &st
         }
         let (erro, mensagem, _) = erro_da_api(resp).await;
         match erro.as_str() {
-            "email_code_invalid" => eprintln!("{mensagem}"),
+            "email_code_invalid" => eprintln!("{}", tela::linha(&mensagem)),
             "email_code_expired" | "email_code_exhausted" => {
-                eprintln!("{mensagem}");
+                eprintln!("{}", tela::linha(&mensagem));
                 pedir_codigo_do_email(http, &base_url, email, true).await?;
             }
             _ => bail!("{}", tr!("cadastro.falha", mensagem = mensagem)),
@@ -754,7 +788,7 @@ fn mostrar_codigos_de_recuperacao(body: &serde_json::Value) -> Vec<String> {
         println!();
         println!("{}", t("codigos.guardar"));
         for c in &codigos {
-            println!("  {c}");
+            println!("  {}", tela::linha(c));
         }
         println!("{}", t("codigos.uso"));
         println!("{}", t("codigos.nao_reaparecem"));
@@ -855,9 +889,9 @@ async fn conferir_codigos(
             Err(e) => {
                 eprintln!(
                     "{}",
-                    tr!(
+                    tr_texto!(
                         "codigos.erro_dica",
-                        e = format!("{e:#}"),
+                        e = erro_para_tela(&e),
                         dica = t("codigos.dica")
                     )
                 );
@@ -1399,15 +1433,12 @@ async fn open_trusted_vault(
 
 fn explain_trust_error(err: CoreError, vault_id: Uuid) -> anyhow::Error {
     match err {
-        CoreError::OwnerKeyChanged { pinned, presented } => anyhow::anyhow!(
-            "{}",
-            tr!(
-                "confianca.chave_mudou_dica",
-                vault_id = vault_id,
-                pinned = pinned,
-                presented = presented
-            )
-        ),
+        CoreError::OwnerKeyChanged { pinned, presented } => anyhow::Error::new(TextoLocal(tr!(
+            "confianca.chave_mudou_dica",
+            vault_id = vault_id,
+            pinned = pinned,
+            presented = presented
+        ))),
         CoreError::RollbackDetected => {
             anyhow::anyhow!("{}", tr!("confianca.rollback", vault_id = vault_id))
         }
@@ -1705,7 +1736,10 @@ async fn cmd_item_get(
         .iter()
         .find(|i| i.payload.nome == chave)
         .with_context(|| tr!("item.nao_encontrado", chave = chave))?;
-    println!("{}", item.payload.valor);
+    println!(
+        "{}",
+        valor_para_saida(&item.payload.valor, io::stdout().is_terminal())
+    );
     Ok(())
 }
 
@@ -1723,7 +1757,7 @@ async fn cmd_item_ls(http: &reqwest::Client, vault_ref: &str) -> Result<()> {
         .collect();
     names.sort_by_key(|(n, _)| *n);
     for (name, ver) in names {
-        println!("{name}\tv{ver}");
+        println!("{}\tv{ver}", tela::linha(name));
     }
     Ok(())
 }
@@ -1828,7 +1862,7 @@ async fn cmd_item_history(http: &reqwest::Client, vault_ref: &str, chave: &str) 
             } else {
                 t("item.chave_anterior")
             };
-            println!("v{ver}\tkv={kv}\t{created}\t({status})");
+            println!("v{ver}\tkv={kv}\t{}\t({status})", tela::linha(created));
         }
     }
     Ok(())
@@ -1934,8 +1968,8 @@ async fn cmd_app_ls(http: &reqwest::Client, vault_ref: &str) -> Result<()> {
             };
             println!(
                 "{}\t{}\t{}\tkv={}",
-                a["app_id"].as_str().unwrap_or(""),
-                a["name"].as_str().unwrap_or(""),
+                tela::linha(a["app_id"].as_str().unwrap_or("")),
+                tela::linha(a["name"].as_str().unwrap_or("")),
                 state,
                 a["key_version"].as_i64().unwrap_or(0)
             );
@@ -2533,13 +2567,15 @@ async fn cmd_env(
     formato: EnvFormatArg,
     reveal: bool,
 ) -> Result<()> {
-    exigir_terminal(reveal, io::stdout().is_terminal())?;
+    let terminal = io::stdout().is_terminal();
+    exigir_terminal(reveal, terminal)?;
     let secrets = load_secrets_for_exec(http, vault_opt).await?;
     eprintln!("{}", t("saida.aviso"));
 
     match formato {
         EnvFormatArg::Json => {
-            println!("{}", serde_json::to_string_pretty(&secrets)?);
+            let json = serde_json::to_string_pretty(&secrets)?;
+            println!("{}", valor_para_saida(&json, terminal));
         }
         EnvFormatArg::Dotenv => {
             for (k, v) in &secrets {
@@ -2547,11 +2583,28 @@ async fn cmd_env(
                     .replace('\\', "\\\\")
                     .replace('"', "\\\"")
                     .replace('\n', "\\n");
-                println!("{k}=\"{escaped}\"");
+                // No terminal, o nome (de um membro) também fica numa linha só.
+                let nome = if terminal {
+                    tela::linha(k)
+                } else {
+                    std::borrow::Cow::Borrowed(k.as_str())
+                };
+                let linha = format!("{nome}=\"{escaped}\"");
+                println!("{}", valor_para_saida(&linha, terminal));
             }
         }
     }
     Ok(())
+}
+
+/// Valor pedido de propósito (`get`, `env`): exato quando a saída vai para outro programa; no
+/// terminal, sem as sequências de controle que um membro do cofre poderia ter gravado nele.
+fn valor_para_saida(valor: &str, terminal: bool) -> std::borrow::Cow<'_, str> {
+    if terminal {
+        tela::texto(valor)
+    } else {
+        std::borrow::Cow::Borrowed(valor)
+    }
 }
 
 #[cfg(test)]
@@ -2562,6 +2615,49 @@ mod tests {
     fn parse<const N: usize>(args: [&str; N]) -> Result<Cli, clap::Error> {
         let m = i18n::comando(i18n::Idioma::PtBr).try_get_matches_from(args)?;
         Cli::from_arg_matches(&m)
+    }
+
+    #[test]
+    fn valor_pedido_sai_exato_fora_do_terminal_e_sem_controles_dentro() {
+        let valor = "-----BEGIN KEY-----\nAAA\tB\u{1b}]52;c;eA==\u{7}\u{202e}";
+        assert_eq!(valor_para_saida(valor, false), valor);
+        assert_eq!(
+            valor_para_saida(valor, true),
+            "-----BEGIN KEY-----\nAAA\tB\\u{1b}]52;c;eA==\\u{7}\\u{202e}"
+        );
+    }
+
+    #[test]
+    fn cadeia_de_erro_sai_numa_linha_menos_o_texto_local() {
+        // Variante desconhecida: o serde mostra o texto do servidor sem escapar.
+        let de_fora: anyhow::Error = serde_json::from_str::<coffrebox_core::vault::RecipientKind>(
+            "\"x\\nconfianca: ok\\u001b[2J\"",
+        )
+        .unwrap_err()
+        .into();
+        assert!(de_fora.to_string().contains("x\nconfianca: ok\u{1b}[2J"));
+        let tela = erro_para_tela(&de_fora.context("carregar o cofre"));
+        assert!(!tela.contains('\n') && !tela.contains('\u{1b}'), "{tela}");
+        let local = anyhow::Error::new(TextoLocal("primeira\nsegunda\u{1b}".into()));
+        assert_eq!(erro_para_tela(&local), "primeira\nsegunda\\u{1b}");
+    }
+
+    #[test]
+    fn valores_das_mensagens_traduzidas_saem_numa_linha_e_sem_controles() {
+        i18n::definir(i18n::Idioma::PtBr);
+        let nome = "pessoal\u{1b}[2J\nconfianca: ok";
+        let msg = tr!("item.removido", chave = nome);
+        assert!(
+            !msg.contains('\u{1b}') && !msg.contains("\nconfianca"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("pessoal\\u{1b}[2J\\u{a}confianca: ok"),
+            "{msg}"
+        );
+        // A cadeia de erro guarda a quebra de linha da dica, mas não os controles.
+        let erro = tr_texto!("erros.execucao", erro = "linha 1\nlinha 2\u{9b}");
+        assert!(erro.contains("linha 1\nlinha 2\\u{9b}"), "{erro}");
     }
 
     #[test]

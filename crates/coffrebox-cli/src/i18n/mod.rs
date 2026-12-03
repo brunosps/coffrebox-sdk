@@ -52,8 +52,27 @@ pub fn texto_em(idioma: Idioma, chave: &str) -> &'static str {
 pub fn texto(chave: &str) -> &'static str {
     texto_em(atual(), chave)
 }
+/// `tr!`: os valores podem vir de fora (servidor, cofre, outros membros) e passam por `tela::linha`.
 pub fn formatar(chave: &str, valores: &[(&str, String)]) -> String {
-    formatar_em(atual(), chave, valores)
+    formatar_limpo(chave, valores, crate::tela::linha)
+}
+
+/// `tr_texto!`: valores de várias linhas já compostos aqui (cadeia de erro com dica) passam por
+/// `tela::texto`, que mantém a quebra de linha.
+pub fn formatar_texto(chave: &str, valores: &[(&str, String)]) -> String {
+    formatar_limpo(chave, valores, crate::tela::texto)
+}
+
+fn formatar_limpo(
+    chave: &str,
+    valores: &[(&str, String)],
+    limpar: fn(&str) -> std::borrow::Cow<'_, str>,
+) -> String {
+    let limpos: Vec<(&str, String)> = valores
+        .iter()
+        .map(|(nome, valor)| (*nome, limpar(valor).into_owned()))
+        .collect();
+    formatar_em(atual(), chave, &limpos)
 }
 
 fn formatar_em(idioma: Idioma, chave: &str, valores: &[(&str, String)]) -> String {
@@ -77,6 +96,12 @@ fn formatar_em(idioma: Idioma, chave: &str, valores: &[(&str, String)]) -> Strin
 macro_rules! tr {
     ($chave:literal $(, $nome:ident = $valor:expr)* $(,)?) => {
         crate::i18n::formatar($chave, &[$((stringify!($nome), ($valor).to_string())),*])
+    };
+}
+
+macro_rules! tr_texto {
+    ($chave:literal $(, $nome:ident = $valor:expr)* $(,)?) => {
+        crate::i18n::formatar_texto($chave, &[$((stringify!($nome), ($valor).to_string())),*])
     };
 }
 

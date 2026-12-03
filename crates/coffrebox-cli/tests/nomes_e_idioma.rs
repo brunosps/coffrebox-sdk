@@ -55,7 +55,10 @@ async fn ajuda_pela_flag_e_pelo_ambiente_e_versao() {
     for lang in ["en", "pt_BR.UTF-8"] {
         let out = executar(&["--version"], lang, &home, "").await;
         assert_eq!(out.status.code(), Some(0));
-        assert_eq!(out.stdout, b"coffre 0.2.0\n");
+        assert_eq!(
+            out.stdout,
+            format!("coffre {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+        );
     }
 }
 

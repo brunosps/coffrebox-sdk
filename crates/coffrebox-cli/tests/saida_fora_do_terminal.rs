@@ -2,11 +2,9 @@
 
 mod common;
 
-use std::path::Path;
 use std::process::{Output, Stdio};
 
 use coffrebox_core::kdf::{KdfParams, derive_account_keys};
-use coffrebox_core::vault::VaultKey;
 use common::*;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
@@ -14,34 +12,7 @@ use tokio::io::AsyncWriteExt;
 const VALOR: &str = "valor-ficticio-123";
 
 async fn preparar() -> (FakeServer, std::path::PathBuf, String) {
-    let srv = FakeServer::start().await;
-    let dona = Persona::new("dona@ficticio.local");
-    let home = temp_dir("saida-terminal");
-    write_session(&home.join("session.json"), &srv.url, &dona);
-    let vault_id = new_id();
-    let vk = VaultKey::generate().unwrap();
-    let snapshot = SnapSpec {
-        revision: 1,
-        items: vec![(new_id(), 1, "CHAVE_FICTICIA", VALOR)],
-        ..SnapSpec::da_dona(vault_id, &dona, &vk)
-    };
-    srv.route("GET", &snapshot_path(vault_id), 200, snapshot.json());
-    (srv, home, vault_id.to_string())
-}
-
-fn comando(args: &[&str], home: &Path) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_coffre"));
-    cmd.env_clear()
-        .env("LANG", "pt_BR.UTF-8")
-        .args(args)
-        .env("COFFREBOX_NO_KEYRING", "1")
-        .env("COFFREBOX_SESSION_FILE", home.join("session.json"))
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    cmd
+    cofre_da_dona("saida-terminal", &[("CHAVE_FICTICIA", VALOR)], |_| {}).await
 }
 
 fn conferir_recusa(out: &Output) {

@@ -177,6 +177,48 @@ pub fn temp_dir(prefix: &str) -> PathBuf {
     dir
 }
 
+/// O `coffre` com a sessão em `home/session.json`, sem chaveiro, em pt-BR, com stdin fechado e
+/// stdout/stderr capturados.
+pub fn comando(args: &[&str], home: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_coffre"));
+    cmd.env_clear()
+        .env("LANG", "pt_BR.UTF-8")
+        .args(args)
+        .env("COFFREBOX_NO_KEYRING", "1")
+        .env("COFFREBOX_SESSION_FILE", home.join("session.json"))
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    cmd
+}
+
+/// Um cofre da dona com estes itens (nome, valor), servido pelo servidor falso. `ajustar` mexe no
+/// JSON do snapshot antes (para forjar um campo). Devolve o servidor, o `home` com a sessão e o id
+/// do cofre.
+pub async fn cofre_da_dona(
+    prefixo: &str,
+    itens: &[(&str, &str)],
+    ajustar: impl FnOnce(&mut Value),
+) -> (FakeServer, PathBuf, String) {
+    let srv = FakeServer::start().await;
+    let dona = Persona::new("dona@ficticio.local");
+    let home = temp_dir(prefixo);
+    write_session(&home.join("session.json"), &srv.url, &dona);
+    let vault_id = new_id();
+    let vk = VaultKey::generate().unwrap();
+    let mut snapshot = SnapSpec {
+        revision: 1,
+        items: itens.iter().map(|(n, v)| (new_id(), 1, *n, *v)).collect(),
+        ..SnapSpec::da_dona(vault_id, &dona, &vk)
+    }
+    .json();
+    ajustar(&mut snapshot);
+    srv.route("GET", &snapshot_path(vault_id), 200, snapshot);
+    (srv, home, vault_id.to_string())
+}
+
 pub struct CliRun {
     pub ok: bool,
     pub stdout: String,
