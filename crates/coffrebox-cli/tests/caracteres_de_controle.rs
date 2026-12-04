@@ -23,9 +23,10 @@ fn sem_controles(onde: &str, saida: &[u8]) {
     }
 }
 
-/// Saiu com 1, sem controle cru em nenhuma saída, e o stderr traz o texto de fora escapado.
-fn falhou_com_texto_escapado(out: &Output, esperado: &str) -> String {
-    assert_eq!(out.status.code(), Some(1));
+/// Saiu com o código da situação, sem controle cru em nenhuma saída, e o stderr traz o texto de fora
+/// escapado.
+fn falhou_com_texto_escapado(out: &Output, codigo: i32, esperado: &str) -> String {
+    assert_eq!(out.status.code(), Some(codigo));
     sem_controles("stdout", &out.stdout);
     sem_controles("stderr", &out.stderr);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -79,7 +80,7 @@ async fn valor_com_reveal_para_outro_programa_sai_exato() {
     assert!(out.stdout == format!("{valor}\n").as_bytes());
 
     let out = comando(
-        &["env", "--vault", &vault, "--formato", "dotenv", "--reveal"],
+        &["env", "--vault", &vault, "--format", "dotenv", "--reveal"],
         &home,
     )
     .output()
@@ -131,8 +132,10 @@ async fn mensagem_de_erro_do_servidor_sai_escapada() {
     let _ = input.write_all(format!("{senha}\n").as_bytes()).await;
     drop(input);
     let out = child.wait_with_output().await.unwrap();
+    // Senha recusada no login: autenticação recusada (5).
     let stderr = falhou_com_texto_escapado(
         &out,
+        5,
         &format!("senha errada{ATAQUE_VISIVEL}\\u{{a}}conta: confirmada"),
     );
     assert!(!stderr.contains(senha));
@@ -147,8 +150,9 @@ async fn erro_de_formato_com_texto_do_servidor_nao_forja_linha() {
     })
     .await;
     let out = comando(&["ls", &vault], &home).output().await.unwrap();
+    // Resposta que a CLI não consegue ler: erro inesperado (1), que tentar de novo não resolve.
     let stderr =
-        falhou_com_texto_escapado(&out, &format!("x{ATAQUE_VISIVEL}\\u{{a}}confianca: ok"));
+        falhou_com_texto_escapado(&out, 1, &format!("x{ATAQUE_VISIVEL}\\u{{a}}confianca: ok"));
     assert!(
         !stderr.lines().any(|l| l.starts_with("confianca: ok")),
         "linha forjada: {stderr:?}"

@@ -20,7 +20,7 @@ pub fn texto(texto: &str) -> Cow<'_, str> {
 }
 
 /// C0, DEL e C1 (`char::is_control`) e os controles de direção U+202A–U+202E e U+2066–U+2069.
-fn perigoso(c: char) -> bool {
+pub fn perigoso(c: char) -> bool {
     c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 

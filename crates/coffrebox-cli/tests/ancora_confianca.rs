@@ -413,7 +413,7 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
     let errado = if last4 == "0000" { "ffff" } else { "0000" };
 
     let negado = coffre(
-        &["vault", "confiar", &id],
+        &["vault", "trust", &id],
         Some(&format!("{errado}\n")),
         &sess,
         &home,
@@ -427,7 +427,7 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
     );
 
     let aceito = coffre(
-        &["vault", "confiar", &id],
+        &["vault", "trust", &id],
         Some(&format!("{last4}\n")),
         &sess,
         &home,

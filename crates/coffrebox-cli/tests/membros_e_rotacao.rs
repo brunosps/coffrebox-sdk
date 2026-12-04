@@ -165,7 +165,7 @@ async fn ataque_servidor_nao_escala_o_papel_do_convite() {
             "invite",
             &vault_id.to_string(),
             &membro.email,
-            "--papel",
+            "--role",
             "viewer",
         ],
         None,
@@ -238,7 +238,7 @@ async fn confirmar_sem_o_aceite_do_convite_para_antes_de_enviar() {
             "confirm",
             &vault_id.to_string(),
             &membro.email,
-            "--papel",
+            "--role",
             "viewer",
         ],
         Some(&format!("{}\n", last4(&membro.keys.fingerprint()))),
@@ -496,7 +496,7 @@ async fn somente_a_dona_altera_a_lista_assinada() {
     let id = vault_id.to_string();
 
     let confirm = coffre(
-        &["member", "confirm", &id, &novo.email, "--papel", "viewer"],
+        &["member", "confirm", &id, &novo.email, "--role", "viewer"],
         Some(&format!("{}\n", last4(&novo.keys.fingerprint()))),
         &sess,
         &home,

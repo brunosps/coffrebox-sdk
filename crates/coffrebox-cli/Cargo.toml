@@ -1,6 +1,6 @@
 [package]
 name = "coffrebox-cli"
-version = "0.2.1"
+version = "0.3.0"
 edition.workspace = true
 rust-version = "1.89"
 authors = ["Bruno Santos"]
@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
+clap_complete = { workspace = true }
 coffrebox = { path = "../coffrebox-client", version = "0.1.0" }
 coffrebox-core = { path = "../coffrebox-core", version = "0.1.0" }
 keyring = { workspace = true }

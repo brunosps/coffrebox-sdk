@@ -1,3 +1,4 @@
+use crate::contrato::{Codigo, falha};
 use crate::i18n::texto as t;
 
 use std::path::PathBuf;
@@ -42,7 +43,7 @@ fn caminho_da_sessao(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf> {
             .join("coffrebox")
             .join("session.json"));
     }
-    anyhow::bail!("{}", t("sessao.sem_caminho"))
+    Err(falha(Codigo::Configuracao, t("sessao.sem_caminho")))
 }
 
 fn fallback_session_path() -> Result<PathBuf> {
@@ -111,12 +112,22 @@ pub fn load_session() -> Result<StoredCliSession> {
         && let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
         && let Ok(raw) = entry.get_password()
     {
-        return serde_json::from_str(&raw).context(t("sessao.chaveiro_invalido"));
+        return serde_json::from_str(&raw)
+            .map_err(|_| falha(Codigo::SemSessao, t("sessao.chaveiro_invalido")));
     }
 
     let path = fallback_session_path()?;
-    let raw = std::fs::read_to_string(&path).with_context(|| t("sessao.ausente"))?;
-    serde_json::from_str(&raw).context(t("sessao.corrompida"))
+    let raw = std::fs::read_to_string(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            falha(Codigo::SemSessao, t("sessao.ausente"))
+        } else {
+            falha(
+                Codigo::Configuracao,
+                tr!("sessao.ilegivel", caminho = path.display(), erro = e),
+            )
+        }
+    })?;
+    serde_json::from_str(&raw).map_err(|_| falha(Codigo::SemSessao, t("sessao.corrompida")))
 }
 
 pub fn clear_session() {

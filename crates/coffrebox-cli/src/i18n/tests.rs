@@ -78,75 +78,6 @@ fn idioma_do_ambiente_e_precedencia_da_flag() {
     );
 }
 
-#[test]
-fn varredura_distingue_alias_de_valores_e_respeita_duplo_hifen() {
-    let cmd = comando(Idioma::En);
-    for (args, pares) in [
-        (
-            vec!["conta", "codigos"],
-            vec![("conta", "account"), ("codigos", "codes")],
-        ),
-        (
-            vec!["account", "conferir-codigos"],
-            vec![("conferir-codigos", "check-codes")],
-        ),
-        (
-            vec!["account", "novos-codigos"],
-            vec![("novos-codigos", "new-codes")],
-        ),
-        (
-            vec!["account", "trocar-autenticador"],
-            vec![("trocar-autenticador", "change-authenticator")],
-        ),
-        (
-            vec!["account", "rotacionar-segredo"],
-            vec![("rotacionar-segredo", "rotate-secret")],
-        ),
-        (
-            vec!["account", "trocar-senha"],
-            vec![("trocar-senha", "change-password")],
-        ),
-        (vec!["vault", "confiar", "v"], vec![("confiar", "trust")]),
-        (vec!["signup", "--nome=conta"], vec![("--nome", "--name")]),
-        (
-            vec!["login", "--recuperacao=conta"],
-            vec![("--recuperacao", "--recovery-code")],
-        ),
-        (vec!["logout", "--todas"], vec![("--todas", "--all")]),
-        (
-            vec!["vault", "create", "conta", "--tipo=pessoal"],
-            vec![("--tipo", "--type"), ("pessoal", "personal")],
-        ),
-        (
-            vec!["member", "invite", "v", "e", "--papel=viewer"],
-            vec![("--papel", "--role")],
-        ),
-        (
-            vec!["env", "--formato=json"],
-            vec![("--formato", "--format")],
-        ),
-        (vec!["get", "v", "conta"], vec![]),
-        (vec!["get", "v", "pessoal"], vec![]),
-        (vec!["signup", "--name", "conta"], vec![]),
-        (vec!["login", "--email", "conta"], vec![]),
-        (
-            vec!["run", "--vault", "conta", "--", "conta", "--tipo=pessoal"],
-            vec![],
-        ),
-        (vec!["get", "v", "--", "conta"], vec![]),
-    ] {
-        let argv: Vec<_> = std::iter::once("coffre")
-            .chain(args)
-            .map(Into::into)
-            .collect();
-        let esperado: Vec<_> = pares
-            .into_iter()
-            .map(|(a, n)| (a.into(), n.into()))
-            .collect();
-        assert_eq!(aliases_usados(&cmd, &argv), esperado, "{argv:?}");
-    }
-}
-
 fn folhas<'a>(v: &'a Value, prefixo: &str, saida: &mut BTreeMap<String, &'a str>) {
     match v {
         Value::Object(obj) => {
@@ -219,10 +150,13 @@ fn toda_a_arvore_tem_textos_nos_dois_idiomas_e_aliases_ocultos() {
 fn formatacao_nao_reinterpreta_marcadores_dentro_dos_valores() {
     let texto = formatar_em(
         Idioma::En,
-        "aviso.alias",
-        &[("antigo", "{novo}".into()), ("novo", "account".into())],
+        "erros.conflito",
+        &[
+            ("argumento", "{anterior}".into()),
+            ("anterior", "--all".into()),
+        ],
     );
-    assert_eq!(texto, "warning: \"{novo}\" is deprecated; use \"account\".");
+    assert_eq!(texto, "{anterior} cannot be used with --all");
 }
 
 #[test]

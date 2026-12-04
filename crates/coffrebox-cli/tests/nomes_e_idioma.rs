@@ -95,203 +95,6 @@ async fn erros_de_uso_no_stderr_com_codigo_dois() {
 }
 
 #[tokio::test]
-async fn cada_alias_preserva_stdout_e_codigo_e_avisa_uma_vez_por_nome() {
-    let srv = FakeServer::start().await;
-    let home = temp_dir("nomes-alias");
-    let dona = Persona::new("dona@ficticio.local");
-    let vault = new_id().to_string();
-    srv.route(
-        "GET",
-        "/api/v1/auth/recovery-codes",
-        200,
-        json!({"remaining": 8}),
-    );
-    srv.route("POST", "/api/v1/auth/prelogin", 403, json!({}));
-    srv.route(
-        "POST",
-        "/api/v1/vaults",
-        403,
-        json!({"error":{"message":"ficticio"}}),
-    );
-    srv.route(
-        "GET",
-        &format!("/api/v1/vaults/{vault}/snapshot"),
-        403,
-        json!({}),
-    );
-    srv.route("POST", "/api/v1/auth/logout", 200, json!({}));
-    let casos = vec![
-        (
-            vec!["conta", "codes"],
-            vec!["account", "codes"],
-            vec![("conta", "account")],
-        ),
-        (
-            vec!["account", "codigos"],
-            vec!["account", "codes"],
-            vec![("codigos", "codes")],
-        ),
-        (
-            vec!["account", "conferir-codigos"],
-            vec!["account", "check-codes"],
-            vec![("conferir-codigos", "check-codes")],
-        ),
-        (
-            vec!["account", "novos-codigos", "--totp", "123456"],
-            vec!["account", "new-codes", "--totp", "123456"],
-            vec![("novos-codigos", "new-codes")],
-        ),
-        (
-            vec!["account", "trocar-autenticador", "--totp", "123456"],
-            vec!["account", "change-authenticator", "--totp", "123456"],
-            vec![("trocar-autenticador", "change-authenticator")],
-        ),
-        (
-            vec!["account", "rotacionar-segredo", "--totp", "123456"],
-            vec!["account", "rotate-secret", "--totp", "123456"],
-            vec![("rotacionar-segredo", "rotate-secret")],
-        ),
-        (
-            vec!["account", "trocar-senha", "--totp", "123456"],
-            vec!["account", "change-password", "--totp", "123456"],
-            vec![("trocar-senha", "change-password")],
-        ),
-        (
-            vec!["vault", "confiar", &vault],
-            vec!["vault", "trust", &vault],
-            vec![("confiar", "trust")],
-        ),
-        (
-            vec![
-                "signup",
-                "--server",
-                &srv.url,
-                "--email",
-                "a@ficticio.local",
-                "--nome",
-                "Pessoa",
-            ],
-            vec![
-                "signup",
-                "--server",
-                &srv.url,
-                "--email",
-                "a@ficticio.local",
-                "--name",
-                "Pessoa",
-            ],
-            vec![("--nome", "--name")],
-        ),
-        (
-            vec!["login", "--server", &srv.url, "--recuperacao=ficticio"],
-            vec!["login", "--server", &srv.url, "--recovery-code=ficticio"],
-            vec![("--recuperacao", "--recovery-code")],
-        ),
-        (
-            vec![
-                "account",
-                "change-authenticator",
-                "--recuperacao",
-                "ficticio",
-            ],
-            vec![
-                "account",
-                "change-authenticator",
-                "--recovery-code",
-                "ficticio",
-            ],
-            vec![("--recuperacao", "--recovery-code")],
-        ),
-        (
-            vec!["logout", "--todas"],
-            vec!["logout", "--all"],
-            vec![("--todas", "--all")],
-        ),
-        (
-            vec!["vault", "create", "teste", "--tipo", "app"],
-            vec!["vault", "create", "teste", "--type", "app"],
-            vec![("--tipo", "--type")],
-        ),
-        (
-            vec!["vault", "create", "teste", "--type=pessoal"],
-            vec!["vault", "create", "teste", "--type=personal"],
-            vec![("pessoal", "personal")],
-        ),
-        (
-            vec![
-                "member",
-                "invite",
-                &vault,
-                "p@ficticio.local",
-                "--papel=viewer",
-            ],
-            vec![
-                "member",
-                "invite",
-                &vault,
-                "p@ficticio.local",
-                "--role=viewer",
-            ],
-            vec![("--papel", "--role")],
-        ),
-        (
-            vec![
-                "member",
-                "confirm",
-                &vault,
-                "p@ficticio.local",
-                "--papel",
-                "editor",
-            ],
-            vec![
-                "member",
-                "confirm",
-                &vault,
-                "p@ficticio.local",
-                "--role",
-                "editor",
-            ],
-            vec![("--papel", "--role")],
-        ),
-        (
-            vec!["env", "--formato=json"],
-            vec!["env", "--format=json"],
-            vec![("--formato", "--format")],
-        ),
-        (
-            vec!["conta", "codigos"],
-            vec!["account", "codes"],
-            vec![("conta", "account"), ("codigos", "codes")],
-        ),
-    ];
-    for lang in ["en", "pt_BR.UTF-8"] {
-        for (antigo, novo, avisos) in &casos {
-            write_session(&home.join("session.json"), &srv.url, &dona);
-            let a = executar(antigo, lang, &home, "fraca\nfraca\nfraca\n\n").await;
-            write_session(&home.join("session.json"), &srv.url, &dona);
-            let n = executar(novo, lang, &home, "fraca\nfraca\nfraca\n\n").await;
-            assert_eq!(a.status.code(), n.status.code(), "{antigo:?}");
-            assert_ne!(a.status.code(), Some(2), "alias recusado: {antigo:?}");
-            assert_eq!(a.stdout, n.stdout, "{antigo:?}");
-            if novo == &["account", "codes"] || novo == &["logout", "--all"] {
-                assert!(!n.stdout.is_empty(), "comparação vazia: {novo:?}");
-            }
-            let mut stderr = String::from_utf8(a.stderr).unwrap();
-            for (velho, novo) in avisos {
-                let aviso = if lang == "en" {
-                    format!("warning: \"{velho}\" is deprecated; use \"{novo}\".\n")
-                } else {
-                    format!("aviso: \"{velho}\" está obsoleto; use \"{novo}\".\n")
-                };
-                assert_eq!(stderr.matches(&aviso).count(), 1, "{antigo:?}: {stderr}");
-                stderr = stderr.replacen(&aviso, "", 1);
-            }
-            assert_eq!(stderr.as_bytes(), n.stderr, "{antigo:?}");
-        }
-    }
-}
-
-#[tokio::test]
 async fn idioma_resolvido_chega_na_api_e_mensagem_do_servidor_eh_preservada() {
     let srv = FakeServer::start().await;
     let home = temp_dir("idioma-api");
@@ -343,7 +146,8 @@ async fn idioma_resolvido_chega_na_api_e_mensagem_do_servidor_eh_preservada() {
     ] {
         let inicio = srv.captured().len();
         let out = executar(&args, lang, &home, "").await;
-        assert_eq!(out.status.code(), Some(1));
+        // O servidor recusou o convite com 403: sem permissão (6).
+        assert_eq!(out.status.code(), Some(6));
         assert!(String::from_utf8_lossy(&out.stderr).contains("Mensagem traduzida pelo servidor"));
         let capturadas = srv.captured();
         let desta_chamada = &capturadas[inicio..];
@@ -413,29 +217,6 @@ async fn erro_de_valor_mostra_uso_do_subcomando_que_falhou() {
 }
 
 #[tokio::test]
-async fn ajuda_e_versao_tambem_avisam_sobre_nomes_antigos() {
-    let home = temp_dir("alias-ajuda-versao");
-    for (lang, aviso) in [
-        ("en", "warning: \"conta\" is deprecated; use \"account\".\n"),
-        (
-            "pt_BR.UTF-8",
-            "aviso: \"conta\" está obsoleto; use \"account\".\n",
-        ),
-    ] {
-        for flag in ["--help", "--version"] {
-            let velho = executar(&["conta", flag], lang, &home, "").await;
-            let novo = executar(&["account", flag], lang, &home, "").await;
-            assert_eq!(velho.status.code(), Some(0));
-            assert_eq!(velho.status.code(), novo.status.code());
-            assert_eq!(velho.stdout, novo.stdout);
-            assert!(!novo.stdout.is_empty());
-            assert_eq!(velho.stderr, aviso.as_bytes());
-            assert!(novo.stderr.is_empty());
-        }
-    }
-}
-
-#[tokio::test]
 async fn nomes_de_exibicao_dos_argumentos_ficam_em_ingles_nos_dois_idiomas() {
     let home = temp_dir("nome-subcomando");
     for lang in ["en", "pt_BR.UTF-8"] {
@@ -467,45 +248,49 @@ async fn nomes_de_exibicao_dos_argumentos_ficam_em_ingles_nos_dois_idiomas() {
     }
 }
 
+/// Os nomes em português da série 0.2.x saem na 0.3.0, como o CHANGELOG da 0.2.0 anunciou: viram erro
+/// de uso do clap (2), sem acessar a rede.
 #[tokio::test]
-async fn alias_de_valor_preserva_saida_nao_vazia_e_o_tipo_enviado() {
+async fn nomes_antigos_em_portugues_sao_recusados_desde_a_0_3_0() {
     let srv = FakeServer::start().await;
-    let home = temp_dir("alias-valor-saida");
+    let home = temp_dir("nomes-antigos");
     let dona = Persona::new("dona@ficticio.local");
     write_session(&home.join("session.json"), &srv.url, &dona);
-    srv.route("POST", "/api/v1/vaults", 201, json!({}));
+    let casos: [&[&str]; 10] = [
+        &["conta", "codigos"],
+        &["account", "conferir-codigos"],
+        &["vault", "confiar", "cofre-ficticio"],
+        &[
+            "signup",
+            "--server",
+            &srv.url,
+            "--email",
+            "a@ficticio.local",
+            "--nome",
+            "N",
+        ],
+        &["login", "--recuperacao", "XXXX"],
+        &["logout", "--todas"],
+        &["vault", "create", "cofre-ficticio", "--tipo", "app"],
+        &["vault", "create", "cofre-ficticio", "--type", "pessoal"],
+        &[
+            "member",
+            "invite",
+            "cofre-ficticio",
+            "p@ficticio.local",
+            "--papel",
+            "viewer",
+        ],
+        &["env", "--formato", "json"],
+    ];
     for lang in ["en", "pt_BR.UTF-8"] {
-        let mut saidas = Vec::new();
-        for valor in ["personal", "pessoal"] {
-            let out = executar(
-                &["vault", "create", "cofre-ficticio", "--type", valor],
-                lang,
-                &home,
-                "",
-            )
-            .await;
-            assert_eq!(out.status.code(), Some(0));
-            assert!(!out.stdout.is_empty());
-            let posts = srv.posts_to("/api/v1/vaults");
-            let pedido = posts.last().unwrap();
-            assert_eq!(pedido["kind"], "personal");
-            let id = pedido["vault_id"].as_str().unwrap();
-            let stdout = String::from_utf8(out.stdout).unwrap();
-            assert_eq!(stdout.matches(id).count(), 1);
-            // Cada criação gera seu UUID; só esse identificador é normalizado na comparação.
-            saidas.push(stdout.replace(id, "<ID>"));
-            let stderr = String::from_utf8(out.stderr).unwrap();
-            if valor == "personal" {
-                assert!(stderr.is_empty());
-            } else {
-                let aviso = if lang == "en" {
-                    "warning: \"pessoal\" is deprecated; use \"personal\".\n"
-                } else {
-                    "aviso: \"pessoal\" está obsoleto; use \"personal\".\n"
-                };
-                assert_eq!(stderr, aviso);
-            }
+        for args in casos {
+            let out = executar(args, lang, &home, "").await;
+            assert_eq!(out.status.code(), Some(2), "{lang}: {args:?}");
+            assert!(out.stdout.is_empty(), "{lang}: {args:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("'--help'"), "{lang}: {args:?}: {stderr}");
         }
-        assert_eq!(saidas[0], saidas[1]);
     }
+    assert!(srv.captured().is_empty(), "um nome antigo acessou a rede");
 }

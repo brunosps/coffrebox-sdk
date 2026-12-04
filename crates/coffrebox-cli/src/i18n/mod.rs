@@ -145,31 +145,6 @@ pub fn comando(idioma: Idioma) -> Command {
     traduzir(crate::Cli::command(), "ajuda", idioma)
 }
 
-fn alias_comando(nome: &str) -> Option<&'static str> {
-    match nome {
-        "account" => Some("conta"),
-        "codes" => Some("codigos"),
-        "check-codes" => Some("conferir-codigos"),
-        "new-codes" => Some("novos-codigos"),
-        "change-authenticator" => Some("trocar-autenticador"),
-        "rotate-secret" => Some("rotacionar-segredo"),
-        "change-password" => Some("trocar-senha"),
-        "trust" => Some("confiar"),
-        _ => None,
-    }
-}
-fn alias_arg(id: &str) -> Option<&'static str> {
-    match id {
-        "nome" => Some("nome"),
-        "recuperacao" => Some("recuperacao"),
-        "todas" => Some("todas"),
-        "tipo" => Some("tipo"),
-        "papel" => Some("papel"),
-        "formato" => Some("formato"),
-        _ => None,
-    }
-}
-
 fn traduzir(mut cmd: Command, caminho: &str, idioma: Idioma) -> Command {
     let t = |chave: &str| texto_em(idioma, chave);
     cmd = cmd
@@ -195,9 +170,6 @@ fn traduzir(mut cmd: Command, caminho: &str, idioma: Idioma) -> Command {
                 .long("version")
                 .action(ArgAction::Version),
         );
-    if let Some(alias) = alias_comando(cmd.get_name()) {
-        cmd = cmd.alias(alias);
-    }
     if matches!(cmd.get_name(), "get" | "env") {
         cmd = cmd.after_help(t(&format!("{caminho}.after_help")));
     }
@@ -259,11 +231,6 @@ fn traduzir_argumento(cmd: Command, arg: Arg, caminho: &str, idioma: Idioma) -> 
         format!("{help} [{}]", extra.join("; "))
     };
     cmd.mut_arg(&id, |mut a| {
-        if !a.is_positional()
-            && let Some(alias) = alias_arg(&id)
-        {
-            a = a.alias(alias);
-        }
         if a.get_action().takes_values() {
             a = a.hide_possible_values(true).hide_default_value(true);
         }
@@ -273,31 +240,21 @@ fn traduzir_argumento(cmd: Command, arg: Arg, caminho: &str, idioma: Idioma) -> 
     })
 }
 
-/// Só interpreta nomes na posição de comandos/opções. Valores livres nunca geram aviso.
-pub fn aliases_usados(cmd: &Command, argv: &[OsString]) -> Vec<(String, String)> {
-    percorrer_argv(cmd, argv).1
-}
-
 /// O clap omite Usage em alguns erros; a mesma varredura localiza o comando para esse fallback.
 pub fn uso_invocado(cmd: &Command, argv: &[OsString]) -> String {
     let mut arvore = cmd.clone();
     arvore.build();
     percorrer_argv(&arvore, argv)
-        .0
         .clone()
         .render_usage()
         .to_string()
 }
 
-fn percorrer_argv<'a>(cmd: &'a Command, argv: &[OsString]) -> (&'a Command, Vec<(String, String)>) {
+/// O subcomando invocado: só nomes na posição de comandos; valores de opção e o que vem depois de
+/// `--` não contam.
+fn percorrer_argv<'a>(cmd: &'a Command, argv: &[OsString]) -> &'a Command {
     let mut atual = cmd;
     let mut args = argv.iter().skip(1);
-    let mut avisos = Vec::new();
-    let mut registrar = |antigo: String, novo: String| {
-        if !avisos.iter().any(|(a, _)| a == &antigo) {
-            avisos.push((antigo, novo));
-        }
-    };
     while let Some(raw) = args.next() {
         if raw == "--" {
             break;
@@ -306,60 +263,30 @@ fn percorrer_argv<'a>(cmd: &'a Command, argv: &[OsString]) -> (&'a Command, Vec<
             continue;
         };
         if let Some(opcao) = token.strip_prefix("--") {
-            percorrer_opcao(cmd, atual, opcao, &mut args, &mut registrar);
-        } else if let Some(sub) = atual
-            .get_subcommands()
-            .find(|s| s.get_name() == token || s.get_all_aliases().any(|a| a == token))
-        {
-            if sub.get_name() != token {
-                registrar(token.into(), sub.get_name().into());
-            }
+            pular_valor_da_opcao(cmd, atual, opcao, &mut args);
+        } else if let Some(sub) = atual.get_subcommands().find(|s| s.get_name() == token) {
             atual = sub;
         }
     }
-    (atual, avisos)
+    atual
 }
 
-fn percorrer_opcao<'a>(
+fn pular_valor_da_opcao<'a>(
     cmd: &Command,
     atual: &Command,
     opcao: &'a str,
     args: &mut impl Iterator<Item = &'a OsString>,
-    registrar: &mut impl FnMut(String, String),
 ) {
-    let (nome, embutido) = opcao
-        .split_once('=')
-        .map_or((opcao, None), |(n, v)| (n, Some(v)));
-    let arg = atual
+    if opcao.contains('=') {
+        return;
+    }
+    let toma_valor = atual
         .get_arguments()
         .chain(cmd.get_arguments().filter(|a| a.is_global_set()))
-        .find(|a| {
-            a.get_long() == Some(nome)
-                || a.get_all_aliases()
-                    .is_some_and(|aliases| aliases.contains(&nome))
-        });
-    if let Some(arg) = arg {
-        if let Some(novo) = arg.get_long()
-            && novo != nome
-        {
-            registrar(format!("--{nome}"), format!("--{novo}"));
-        }
-        let valor = if arg.get_action().takes_values() {
-            embutido.or_else(|| args.next().and_then(|v| v.to_str()))
-        } else {
-            None
-        };
-        if let Some(valor) = valor {
-            registrar_alias_de_valor(arg, valor, registrar);
-        }
-    }
-}
-
-fn registrar_alias_de_valor(arg: &Arg, valor: &str, registrar: &mut impl FnMut(String, String)) {
-    for possivel in arg.get_possible_values() {
-        if possivel.get_name() != valor && possivel.get_name_and_aliases().any(|a| a == valor) {
-            registrar(valor.into(), possivel.get_name().into());
-        }
+        .find(|a| a.get_long() == Some(opcao))
+        .is_some_and(|a| a.get_action().takes_values());
+    if toma_valor {
+        args.next();
     }
 }
 

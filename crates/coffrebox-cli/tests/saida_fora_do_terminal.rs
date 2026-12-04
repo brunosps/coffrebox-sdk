@@ -41,7 +41,7 @@ async fn get_em_pipe_recusa_antes_de_qualquer_rede() {
 async fn env_em_pipe_recusa_dotenv_e_json_antes_de_qualquer_rede() {
     let (srv, home, vault) = preparar().await;
     for formato in ["dotenv", "json"] {
-        let out = comando(&["env", "--vault", &vault, "--formato", formato], &home)
+        let out = comando(&["env", "--vault", &vault, "--format", formato], &home)
             .output()
             .await
             .unwrap();
@@ -88,7 +88,7 @@ async fn env_em_pipe_com_reveal_entrega_dotenv_e_json_e_mantem_aviso() {
     let (_srv, home, vault) = preparar().await;
     for formato in ["dotenv", "json"] {
         let out = comando(
-            &["env", "--vault", &vault, "--formato", formato, "--reveal"],
+            &["env", "--vault", &vault, "--format", formato, "--reveal"],
             &home,
         )
         .output()
@@ -112,8 +112,8 @@ async fn get_e_env_redirecionados_recusam_e_deixam_arquivo_vazio() {
     let (srv, home, vault) = preparar().await;
     for args in [
         vec!["get", &vault, "CHAVE_FICTICIA"],
-        vec!["env", "--vault", &vault, "--formato", "dotenv"],
-        vec!["env", "--vault", &vault, "--formato", "json"],
+        vec!["env", "--vault", &vault, "--format", "dotenv"],
+        vec!["env", "--vault", &vault, "--format", "json"],
     ] {
         let path = home.join("saida.txt");
         let file = std::fs::File::create(&path).unwrap();
@@ -172,7 +172,8 @@ async fn login_sem_home_ou_xdg_nao_grava_sessao_no_tmpdir() {
     let _ = input.write_all(format!("{senha}\n").as_bytes()).await;
     drop(input);
     let out = child.wait_with_output().await.unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    // Sem onde guardar a sessão: configuração inválida (3).
+    assert_eq!(out.status.code(), Some(3));
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&out.stderr);
     for nome in ["HOME", "XDG_CONFIG_HOME", "COFFREBOX_SESSION_FILE"] {

@@ -1,5 +1,55 @@
 # Histórico de mudanças
 
+## 0.3.0
+
+Contrato para scripts e agentes. Quebra três comportamentos da 0.2.x: os códigos de saída, o formato das
+mensagens de erro e os nomes antigos em português.
+
+### Erros com próximo passo e códigos de saída estáveis
+
+Todo erro diz a causa, o próximo passo e o link da seção da documentação que explica a situação. O código
+de saída deixa de ser sempre 1:
+
+| Saída | `code` | Situação |
+|---|---|---|
+| 1 | `internal_error` | erro inesperado da CLI |
+| 2 | `usage` | argumento ou opção errados |
+| 3 | `invalid_config` | arquivo, variável de ambiente ou opção que não combinam |
+| 4 | `session_missing` | sem sessão, ou a sessão venceu |
+| 5 | `auth_failed` | senha, código ou credencial de aplicação recusados |
+| 6 | `forbidden` | sem permissão |
+| 7 | `not_found` | cofre, item ou programa que não existe |
+| 8 | `conflict` | o cofre mudou no meio, ou o nome já existe |
+| 9 | `unavailable` | servidor fora do ar, rede ou limite de tentativas |
+| 10 | `trust_refused` | o cofre não passou na conferência do dono |
+| 77 | `output_refused` | valor fora do terminal sem `--reveal` (o número é o mesmo da 0.2.0) |
+
+Um script que tratava "qualquer código diferente de zero" continua funcionando. Um que esperava 1 precisa
+olhar a tabela.
+
+O erro no stderr passa a ter três linhas (`erro:`, `próximo passo:` e `docs:`), inclusive a recusa 77, que
+antes saía só com a mensagem.
+
+### `--json` em todos os comandos
+
+Com `--json`, o stdout leva um documento JSON só, com campos em inglês, e um erro sai em JSON no stderr
+(`{"error":{"code","message","hint","docs"}}`). Texto de fora com controles sai escapado (`\uXXXX`), como
+no modo texto. As instruções dos comandos interativos vão para o stderr. `env --json` dá o mesmo documento
+que `env --format json`. `get` e `env` continuam recusando a saída fora do terminal sem `--reveal`.
+
+Exceções: no `coffre run`, o stdout é do programa; um erro de uso do clap continua em texto, com o código 2.
+
+### `coffre completions`
+
+`coffre completions bash|zsh|fish|powershell` imprime o script de completion. Nomes de cofres e de itens
+ficam de fora.
+
+### Nomes antigos removidos
+
+Os aliases em português anunciados na 0.2.0 saíram e agora dão erro de uso (2): `conta` e os subcomandos
+dele, `vault confiar`, `--nome`, `--recuperacao`, `--todas`, `--tipo`, o valor `pessoal` de `--type`,
+`--papel` e `--formato`. Os nomes novos estão na tabela da 0.2.0, abaixo.
+
 ## 0.2.0
 
 A CLI aceita pt-BR e en. `--lang pt-BR|en` escolhe o idioma da ajuda, dos erros e das mensagens.
