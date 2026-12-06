@@ -199,6 +199,11 @@ fn chaves_literais_usadas_no_codigo_existem_nos_dois_catalogos() {
     for fonte in [
         include_str!("../main.rs"),
         include_str!("../store.rs"),
+        include_str!("../contrato.rs"),
+        include_str!("../tela.rs"),
+        include_str!("../projeto.rs"),
+        include_str!("../executar.rs"),
+        include_str!("../doctor.rs"),
         include_str!("mod.rs"),
     ] {
         let fonte = fonte.split("#[cfg(test)]").next().unwrap();
@@ -244,8 +249,17 @@ fn erros_do_sdk_tem_texto_local_e_nao_repetem_detalhes_opacos() {
 fn codigo_desconhecido_do_sdk_vira_erro_generico_sem_panico() {
     let erro = crate::erro_sdk_por_codigo("COFFREBOX_CODIGO_INVENTADO");
     let texto = erro.to_string();
-    assert!(texto.contains("(COFFREBOX_CODIGO_INVENTADO)"), "{texto}");
-    assert!(texto.contains("unknown error"), "{texto}");
+    // O idioma é global e outro teste pode fixar o pt-BR antes: vale o texto de qualquer um dos dois.
+    let esperado = |idioma| {
+        texto_em(idioma, "app.erros_sdk.desconhecido")
+            .replace("{codigo}", "COFFREBOX_CODIGO_INVENTADO")
+    };
+    assert!(
+        [Idioma::En, Idioma::PtBr]
+            .into_iter()
+            .any(|idioma| texto.contains(&esperado(idioma))),
+        "{texto}"
+    );
 }
 
 fn chave_literal<'a>(fonte: &'a str, pos: usize, chamada: &str) -> Option<&'a str> {

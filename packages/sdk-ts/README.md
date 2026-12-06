@@ -19,23 +19,30 @@ vault into `process.env` at startup; the server stores the secrets but can never
 
 ## Install
 
-> **Not on npm yet.** The package will be published soon. Until then, build it from this
-> repository (needs Rust with the `wasm32-unknown-unknown` target and `wasm-pack`), or run your app
-> with the [`coffre` CLI](https://coffrebox.net/docs/en/cli) (`coffre run -- node server.js`).
->
-> ```sh
-> git clone --branch v0.1.0 https://github.com/brunosps/coffrebox-sdk
-> cd coffrebox-sdk/packages/sdk-ts
-> npm ci && npm run build:wasm && npm run build && npm pack
-> # in your project:
-> npm install /path/to/coffrebox-sdk/packages/sdk-ts/brunosps00-coffrebox-0.1.0.tgz
-> ```
-
-Once it is published:
+The package is not on the npm registry: it ships as a tarball attached to a signed
+[release](https://github.com/brunosps/coffrebox-sdk/releases/tag/sdk-ts-v0.1.0) of this repository. Install it by its URL:
 
 ```sh
-npm install @brunosps00/coffrebox
+npm install https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.1.0/brunosps00-coffrebox-0.1.0.tgz
 ```
+
+The release is immutable: once published, nobody can replace the tarball, not even with the GitHub
+account. npm records the URL and the tarball's hash in `package-lock.json`, so every later install
+gets the same bytes. To check the tarball before the first install, save the key line from
+<https://coffrebox.net/docs/en/security#signed-releases> in an `allowed_signers` file and install
+from the checked file:
+
+```sh
+B=https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.1.0
+curl -fLO $B/brunosps00-coffrebox-0.1.0.tgz -fLO $B/SHA256SUMS -fLO $B/SHA256SUMS.sig
+ssh-keygen -Y verify -f allowed_signers -I releases@coffrebox.net -n coffrebox-release \
+  -s SHA256SUMS.sig < SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+npm install ./brunosps00-coffrebox-0.1.0.tgz
+```
+
+Without the SDK, any language works with the [`coffre` CLI](https://coffrebox.net/docs/en/cli):
+`coffre run -- node server.js`.
 
 ## Quickstart
 

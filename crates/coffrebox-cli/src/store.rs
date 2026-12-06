@@ -130,6 +130,38 @@ pub fn load_session() -> Result<StoredCliSession> {
     serde_json::from_str(&raw).map_err(|_| falha(Codigo::SemSessao, t("sessao.corrompida")))
 }
 
+/// Onde a sessão está guardada, para o `coffre doctor`. Só lê.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guarda {
+    Chaveiro,
+    Arquivo,
+    Nenhuma,
+}
+
+pub fn guarda_da_sessao() -> Guarda {
+    if !keyring_disabled()
+        && let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+        && entry.get_password().is_ok()
+    {
+        return Guarda::Chaveiro;
+    }
+    if fallback_session_path().is_ok_and(|p| p.exists()) {
+        Guarda::Arquivo
+    } else {
+        Guarda::Nenhuma
+    }
+}
+
+/// O chaveiro foi desligado de propósito (`COFFREBOX_NO_KEYRING=1` ou `COFFREBOX_SESSION_FILE`).
+pub fn chaveiro_desligado() -> bool {
+    keyring_disabled()
+}
+
+/// O arquivo da sessão quando ela não está no chaveiro (pode não existir).
+pub fn caminho_do_arquivo_de_sessao() -> Result<PathBuf> {
+    fallback_session_path()
+}
+
 pub fn clear_session() {
     if !keyring_disabled()
         && let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)

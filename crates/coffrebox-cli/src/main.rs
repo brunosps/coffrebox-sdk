@@ -4,6 +4,9 @@
 mod i18n;
 #[macro_use]
 mod contrato;
+mod doctor;
+mod executar;
+mod projeto;
 mod store;
 mod tela;
 
@@ -11,9 +14,8 @@ use contrato::{Codigo, emitir, emitir_so_json, falha};
 use i18n::texto as t;
 use serde_json::json;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
-use std::process::Command as ProcessCommand;
 
 use anyhow::{Context, Result, bail};
 use clap::{FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -48,6 +50,9 @@ use crate::store::{
     StoredCliSession, clear_session, conferir_onde_guardar, load_session, load_trust_store,
     save_session, save_trust_store,
 };
+
+/// O servidor do `coffre login` quando nada diz outro (`--server`, `COFFREBOX_URL`, sessão anterior).
+const SERVIDOR_PADRAO: &str = "https://coffrebox.net";
 
 /// A cadeia de erro para o terminal, como `{erro:#}`. Cada elo sai numa linha só (`tela::linha`):
 /// um erro do serde ou do reqwest pode trazer texto do servidor. Só uma `Falha` composta aqui com
@@ -215,6 +220,17 @@ enum Commands {
         #[arg(long)]
         reveal: bool,
     },
+    // Cria o .coffrebox.toml do projeto: variáveis de ambiente e arquivos mapeados para itens
+    Init {
+        #[arg(long)]
+        vault: Option<String>,
+        #[arg(long = "env", value_name = "NAME[=ITEM]")]
+        env: Vec<String>,
+        #[arg(long = "file", value_name = "NAME=ITEM")]
+        file: Vec<String>,
+        #[arg(long)]
+        yes: bool,
+    },
     // Lista as chaves presentes em um vault
     Ls {
         vault: String,
@@ -245,6 +261,10 @@ enum Commands {
     Run {
         #[arg(long)]
         vault: Option<String>,
+        #[arg(long = "file", value_name = "NAME=VAULT/ITEM")]
+        file: Vec<String>,
+        #[arg(long)]
+        mask: bool,
         #[arg(last = true, required = true)]
         #[arg(value_name = "COMMAND")]
         comando: Vec<String>,
@@ -265,6 +285,8 @@ enum Commands {
         #[arg(long)]
         reveal: bool,
     },
+    // Confere a instalação, a sessão, o servidor e o projeto, sem gravar nada
+    Doctor,
 }
 
 // Ações sensíveis da conta. Todas, menos `codigos`, pedem a senha mestra de novo e um código do
@@ -460,6 +482,12 @@ async fn executar(cli: Cli) -> Result<()> {
             reveal,
         } => cmd_item_get(&http, &vault, &chave, reveal).await,
         Commands::Ls { vault } => cmd_item_ls(&http, &vault).await,
+        Commands::Init {
+            vault,
+            env,
+            file,
+            yes,
+        } => cmd_init(&http, vault.as_deref(), &env, &file, yes).await,
         Commands::Rm { vault, chave } => cmd_item_rm(&http, &vault, &chave).await,
         Commands::History { vault, chave } => cmd_item_history(&http, &vault, &chave).await,
         Commands::App { sub } => match sub {
@@ -480,13 +508,19 @@ async fn executar(cli: Cli) -> Result<()> {
             } => cmd_member_confirm(&http, &vault, &email, papel).await,
             MemberSubcommand::Rm { vault, email } => cmd_member_rm(&http, &vault, &email).await,
         },
-        Commands::Run { vault, comando } => cmd_run(&http, vault.as_deref(), &comando).await,
+        Commands::Run {
+            vault,
+            file,
+            mask,
+            comando,
+        } => executar::cmd_run(&http, vault.as_deref(), &file, mask, &comando).await,
         Commands::Env {
             vault,
             formato,
             reveal,
         } => cmd_env(&http, vault.as_deref(), formato, reveal).await,
         Commands::Completions { shell } => cmd_completions(shell),
+        Commands::Doctor => doctor::cmd_doctor(&http).await,
     }
 }
 
@@ -693,6 +727,92 @@ fn falha_http(status: reqwest::StatusCode, corpo: &str, causa: String) -> anyhow
     let v: serde_json::Value = serde_json::from_str(corpo).unwrap_or_default();
     let code = v["error"]["code"].as_str().unwrap_or_default();
     falha(Codigo::da_api(status.as_u16(), code, false), causa)
+}
+
+/// Grava (cria ou troca) itens de segredo num cofre aberto, numa mutação só: ou entram todos, ou
+/// nenhum. Devolve o nome e a versão nova de cada um, na ordem recebida.
+async fn gravar_itens(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    vault_id: Uuid,
+    snap: &EncryptedSnapshot,
+    trusted: &TrustedVault,
+    itens: &[(String, Zeroizing<String>)],
+) -> Result<Vec<(String, u32)>> {
+    let vk = &trusted.vault_key;
+    let dec = &trusted.snapshot;
+    let old_manifest = VaultManifest::parse_canonical(&snap.manifest)?;
+    let mut upserts = Vec::with_capacity(itens.len());
+    let mut novas = Vec::with_capacity(itens.len());
+    let mut gravados = Vec::with_capacity(itens.len());
+    for (nome, valor) in itens {
+        let (item_id, next_ver) = match dec.items.iter().find(|i| &i.payload.nome == nome) {
+            Some(prev) => (prev.id, prev.version + 1),
+            None => (random_uuid_v4()?, 1),
+        };
+        let payload = ItemPayload::new_secret(nome, &**valor);
+        let (ct, sha) = encrypt_item(vk, vault_id, item_id, next_ver, dec.key_version, &payload)?;
+        upserts.push(json!({
+            "id": item_id,
+            "version": next_ver,
+            "key_version": dec.key_version,
+            "ciphertext": ct,
+            "sha256": sha,
+        }));
+        novas.push(ManifestItemEntry {
+            id: item_id,
+            sha256: sha,
+            version: next_ver,
+        });
+        gravados.push((nome.clone(), next_ver));
+    }
+    let mut entries: Vec<ManifestItemEntry> = old_manifest
+        .items
+        .into_iter()
+        .filter(|e| !novas.iter().any(|n| n.id == e.id))
+        .collect();
+    entries.extend(novas);
+    let next_manifest = VaultManifest::new(
+        vault_id,
+        dec.revision + 1,
+        dec.key_version,
+        sess.user_id,
+        old_manifest.vault_meta_sha256,
+        entries,
+    )?;
+    let (manifest_json, manifest_sig) = next_manifest.sign(keyset)?;
+
+    let resp = http
+        .post(format!(
+            "{}/api/v1/vaults/{vault_id}/mutations",
+            sess.server_url
+        ))
+        .bearer_auth(&sess.access_token)
+        .json(&json!({
+            "expected_revision": dec.revision,
+            "encrypted_meta": null,
+            "upserts": upserts,
+            "deletes": [],
+            "manifest": manifest_json,
+            "manifest_sig": manifest_sig,
+        }))
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        return Err(falha_da_resposta(resp, |st, txt| {
+            tr!("item.falha_gravar", st = st, txt = txt)
+        })
+        .await);
+    }
+    record_local_write(
+        sess,
+        vault_id,
+        dec.revision + 1,
+        dec.key_version,
+        trusted.roster_version(),
+    )?;
+    Ok(gravados)
 }
 
 /// Os motivos, já traduzidos, de uma senha mestra que não passa na política; `None` se passa.
@@ -1011,6 +1131,32 @@ async fn conferir_depois_de_entrar(
     Ok(())
 }
 
+/// O servidor do login: `--server`, `COFFREBOX_URL`, o da sessão anterior ou o padrão. O `bool`
+/// diz se foi o padrão, para a CLI avisar qual usou.
+fn servidor_do_login(
+    opcao: Option<String>,
+    ambiente: Option<String>,
+    anterior: Option<String>,
+) -> (String, bool) {
+    let escolhido = opcao
+        .or(ambiente.filter(|v| !v.trim().is_empty()))
+        .or(anterior);
+    let padrao = escolhido.is_none();
+    let url = escolhido.unwrap_or_else(|| SERVIDOR_PADRAO.to_string());
+    (url.trim().trim_end_matches('/').to_string(), padrao)
+}
+
+/// Antes da senha, sempre: quem digita sabe para onde ela vai, inclusive quando o servidor veio de
+/// um COFFREBOX_URL herdado ou da sessão anterior.
+fn anunciar_servidor(base_url: &str, padrao: bool) {
+    let mostrado = tela::linha(base_url);
+    if padrao {
+        informar!("{}", tr!("login.servidor_padrao", url = mostrado));
+    } else {
+        informar!("{}", tr!("login.servidor", url = mostrado));
+    }
+}
+
 async fn cmd_login(
     http: &reqwest::Client,
     server_opt: Option<String>,
@@ -1020,12 +1166,12 @@ async fn cmd_login(
 ) -> Result<()> {
     conferir_onde_guardar()?;
     let prev = load_session().ok();
-    let base_url = server_opt
-        .or_else(|| std::env::var("COFFREBOX_URL").ok())
-        .or_else(|| prev.as_ref().map(|p| p.server_url.clone()))
-        .ok_or_else(|| falha(Codigo::Uso, t("login.servidor")))?
-        .trim_end_matches('/')
-        .to_string();
+    let (base_url, padrao) = servidor_do_login(
+        server_opt,
+        std::env::var("COFFREBOX_URL").ok(),
+        prev.as_ref().map(|p| p.server_url.clone()),
+    );
+    anunciar_servidor(&base_url, padrao);
 
     let email = match email_opt.or_else(|| prev.as_ref().map(|p| p.email.clone())) {
         Some(e) => e,
@@ -1560,10 +1706,25 @@ async fn open_trusted_vault(
     keyset: &UserKeyset,
     vault_id: Uuid,
 ) -> Result<(EncryptedSnapshot, TrustedVault)> {
+    abrir_cofre(http, sess, keyset, vault_id, true).await
+}
+
+/// Abre o cofre conferindo a cadeia contra o estado de confiança. Com `gravar`, fixa a chave do
+/// dono no primeiro acesso e a revisão vista; sem (`coffre doctor`), só confere e não avisa nada.
+async fn abrir_cofre(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    vault_id: Uuid,
+    gravar: bool,
+) -> Result<(EncryptedSnapshot, TrustedVault)> {
     let snap = fetch_snapshot(http, sess, vault_id).await?;
     let mut store = load_trust_store(sess.user_id)?;
     let trusted = verify_vault_for_user(&snap, sess.user_id, keyset, store.get(vault_id), None)
         .map_err(|e| explain_trust_error(e, vault_id))?;
+    if !gravar {
+        return Ok((snap, trusted));
+    }
     if trusted.anchor == AnchorSource::FirstUse {
         eprintln!("{}", tr!("confianca.primeiro_acesso", vault_id = vault_id));
         eprintln!(
@@ -1830,82 +1991,377 @@ async fn cmd_item_set(http: &reqwest::Client, vault_ref: &str, chave: &str) -> R
     let valor = read_secret_value_stdin_or_prompt(chave)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     let (snap, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    let vk = &trusted.vault_key;
-    let dec = &trusted.snapshot;
-    let old_manifest = VaultManifest::parse_canonical(&snap.manifest)?;
-
-    let existing = dec.items.iter().find(|i| i.payload.nome == chave);
-    let (item_id, next_ver) = match existing {
-        Some(prev) => (prev.id, prev.version + 1),
-        None => (random_uuid_v4()?, 1),
-    };
-
-    let payload = ItemPayload::new_secret(chave, &*valor);
-    let (ct, sha) = encrypt_item(vk, vault_id, item_id, next_ver, dec.key_version, &payload)?;
-
-    let mut entries: Vec<ManifestItemEntry> = old_manifest
-        .items
-        .into_iter()
-        .filter(|e| e.id != item_id)
-        .collect();
-    entries.push(ManifestItemEntry {
-        id: item_id,
-        sha256: sha.clone(),
-        version: next_ver,
-    });
-
-    let next_manifest = VaultManifest::new(
-        vault_id,
-        dec.revision + 1,
-        dec.key_version,
-        sess.user_id,
-        old_manifest.vault_meta_sha256,
-        entries,
-    )?;
-    let (manifest_json, manifest_sig) = next_manifest.sign(&keyset)?;
-
-    let resp = http
-        .post(format!(
-            "{}/api/v1/vaults/{vault_id}/mutations",
-            sess.server_url
-        ))
-        .bearer_auth(&sess.access_token)
-        .json(&serde_json::json!({
-            "expected_revision": dec.revision,
-            "encrypted_meta": null,
-            "upserts": [{
-                "id": item_id,
-                "version": next_ver,
-                "key_version": dec.key_version,
-                "ciphertext": ct,
-                "sha256": sha,
-            }],
-            "deletes": [],
-            "manifest": manifest_json,
-            "manifest_sig": manifest_sig,
-        }))
-        .send()
-        .await?;
-
-    if !resp.status().is_success() {
-        return Err(falha_da_resposta(resp, |st, txt| {
-            tr!("item.falha_gravar", st = st, txt = txt)
-        })
-        .await);
-    }
-    record_local_write(
+    let gravados = gravar_itens(
+        http,
         &sess,
+        &keyset,
         vault_id,
-        dec.revision + 1,
-        dec.key_version,
-        trusted.roster_version(),
-    )?;
+        &snap,
+        &trusted,
+        &[(chave.to_string(), valor)],
+    )
+    .await?;
+    let next_ver = gravados[0].1;
 
     emitir(
         || json!({ "vault_id": vault_id, "name": chave, "version": next_ver }),
         || tr!("item.gravado", chave = chave, next_ver = next_ver),
     );
     Ok(())
+}
+
+/// `coffre init` (RF-6): cria o `.coffrebox.toml` da pasta atual. Com `--env`/`--file`, sem
+/// perguntas e sem criar item; sem eles, pergunta o cofre, os itens e os nomes, e cria os itens que
+/// faltam numa mutação só, com o valor pedido sem eco.
+async fn cmd_init(
+    http: &reqwest::Client,
+    vault: Option<&str>,
+    envs: &[String],
+    files: &[String],
+    yes: bool,
+) -> Result<()> {
+    let caminho = std::env::current_dir()?.join(projeto::ARQUIVO);
+    let pelas_opcoes = !envs.is_empty() || !files.is_empty();
+    // Sem seguir link: um `.coffrebox.toml` que é link (mesmo quebrado) também pede confirmação.
+    if caminho.symlink_metadata().is_ok() && !yes {
+        let mostrado = caminho.display().to_string();
+        if pelas_opcoes {
+            return Err(falha(Codigo::Uso, tr!("init.existe", caminho = mostrado)));
+        }
+        if !perguntar_sim(&tr!("init.sobrescrever", caminho = mostrado), false)? {
+            return Err(falha(Codigo::Uso, t("init.cancelado")));
+        }
+    }
+    let sess = load_session()?;
+    let keyset = session_keyset(&sess)?;
+    let (mapa, novos) = if pelas_opcoes {
+        (
+            init_pelas_opcoes(http, &sess, &keyset, vault, envs, files).await?,
+            None,
+        )
+    } else {
+        init_perguntando(http, &sess, &keyset, vault).await?
+    };
+    if mapa.env.is_empty() && mapa.files.is_empty() {
+        return Err(falha(Codigo::Uso, t("init.vazio")));
+    }
+    let texto = projeto::escrever(&mapa);
+    if !pelas_opcoes && !yes {
+        informar!("{}", t("init.previa"));
+        informar!("{texto}");
+        let mostrado = caminho.display().to_string();
+        if !perguntar_sim(&tr!("init.gravar", caminho = mostrado), true)? {
+            return Err(falha(Codigo::Uso, t("init.cancelado")));
+        }
+    }
+    let mut criados = Vec::new();
+    if let Some((vault_id, nome_do_cofre, itens)) = novos.filter(|n| !n.2.is_empty()) {
+        let (snap, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
+        let gravados =
+            gravar_itens(http, &sess, &keyset, vault_id, &snap, &trusted, &itens).await?;
+        criados = gravados.into_iter().map(|(nome, _)| nome).collect();
+        informar!(
+            "{}",
+            tr!(
+                "init.criados",
+                cofre = nome_do_cofre,
+                itens = criados.join(", ")
+            )
+        );
+    }
+    projeto::gravar(&caminho, &texto)?;
+    let mostrado = caminho.display().to_string();
+    let total = mapa.env.len() + mapa.files.len();
+    emitir(
+        || {
+            let refs = |m: &BTreeMap<String, projeto::Referencia>| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), json!(v.to_string())))
+                    .collect::<serde_json::Map<_, _>>()
+            };
+            json!({
+                "path": mostrado,
+                "env": refs(&mapa.env),
+                "files": refs(&mapa.files),
+                "created_items": criados,
+            })
+        },
+        || {
+            if total == 1 {
+                tr!("init.gravado_uma", caminho = mostrado)
+            } else {
+                tr!("init.gravado", caminho = mostrado, n = total)
+            }
+        },
+    );
+    Ok(())
+}
+
+/// O mapa a partir de `--env`/`--file`. Todo item tem de existir: sem perguntas, nada é criado.
+async fn init_pelas_opcoes(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    vault: Option<&str>,
+    envs: &[String],
+    files: &[String],
+) -> Result<projeto::Projeto> {
+    let mut mapa = projeto::Projeto::default();
+    for (opcao, valores, destino, nome_basta) in [
+        ("--env", envs, &mut mapa.env, true),
+        ("--file", files, &mut mapa.files, false),
+    ] {
+        for valor in valores {
+            let (nome, referencia) = opcao_de_mapa(valor, opcao, nome_basta, vault)?;
+            destino.insert(nome, referencia);
+        }
+    }
+    if let Some(nome) = mapa.env.keys().find(|n| mapa.files.contains_key(*n)) {
+        return Err(falha(
+            Codigo::Uso,
+            tr!("projeto.duplicado", caminho = projeto::ARQUIVO, nome = nome),
+        ));
+    }
+    let (_, faltando) = valores_das_referencias(
+        http,
+        sess,
+        keyset,
+        mapa.env.values().chain(mapa.files.values()),
+        true,
+    )
+    .await?;
+    if !faltando.is_empty() {
+        return Err(falha(
+            Codigo::NaoEncontrado,
+            tr!("init.faltando", itens = faltando.join(", ")),
+        ));
+    }
+    Ok(mapa)
+}
+
+/// Uma opção `--env`/`--file` do `init` e do `run`: `NOME=cofre/item`, `NOME=item` (item do cofre
+/// `padrao`) ou, quando `nome_basta`, só `NOME` (o item tem o nome da variável).
+fn opcao_de_mapa(
+    valor: &str,
+    opcao: &str,
+    nome_basta: bool,
+    padrao: Option<&str>,
+) -> Result<(String, projeto::Referencia)> {
+    let invalida = || {
+        falha(
+            Codigo::Uso,
+            tr!("projeto.opcao_invalida", valor = valor, opcao = opcao),
+        )
+    };
+    let (nome, item) = match valor.split_once('=') {
+        Some((nome, item)) => (nome, item),
+        None if nome_basta => (valor, valor),
+        None => return Err(invalida()),
+    };
+    if !projeto::nome_valido(nome) {
+        return Err(falha(
+            Codigo::Uso,
+            tr!("projeto.variavel_invalida", nome = nome),
+        ));
+    }
+    let referencia = if item.contains('/') {
+        projeto::Referencia::da_forma_curta(item).ok_or_else(invalida)?
+    } else if item.is_empty() {
+        return Err(invalida());
+    } else {
+        projeto::Referencia {
+            cofre: padrao
+                .ok_or_else(|| falha(Codigo::Uso, t("projeto.sem_vault")))?
+                .to_string(),
+            item: item.to_string(),
+        }
+    };
+    Ok((nome.to_string(), referencia))
+}
+
+/// Valores das referências, abrindo cada cofre citado uma vez. As que não existem voltam à parte
+/// (`cofre/item`, em ordem e sem repetição) para o erro listar todas de uma vez. `gravar` é o de
+/// `abrir_cofre`.
+async fn valores_das_referencias<'a>(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    referencias: impl IntoIterator<Item = &'a projeto::Referencia>,
+    gravar: bool,
+) -> Result<(
+    BTreeMap<projeto::Referencia, Zeroizing<String>>,
+    Vec<String>,
+)> {
+    let mut por_cofre: BTreeMap<&str, Vec<&'a projeto::Referencia>> = BTreeMap::new();
+    for r in referencias {
+        por_cofre.entry(&r.cofre).or_default().push(r);
+    }
+    let mut valores = BTreeMap::new();
+    let mut faltando = Vec::new();
+    for (cofre, refs) in por_cofre {
+        let vault_id = resolve_vault_id(http, sess, keyset, cofre).await?;
+        let (_, trusted) = abrir_cofre(http, sess, keyset, vault_id, gravar).await?;
+        for r in refs {
+            match trusted
+                .snapshot
+                .items
+                .iter()
+                .find(|i| i.payload.nome == r.item)
+            {
+                Some(i) => {
+                    valores.insert(r.clone(), Zeroizing::new(i.payload.valor.clone()));
+                }
+                None => faltando.push(r.to_string()),
+            }
+        }
+    }
+    faltando.sort();
+    faltando.dedup();
+    Ok((valores, faltando))
+}
+
+/// Itens novos do `init` interativo: o cofre (id e nome) e os pares nome → valor.
+type ItensNovos = (Uuid, String, Vec<(String, Zeroizing<String>)>);
+
+/// O mapa perguntando: cofre, itens (por número ou nome; nome novo cria o item) e o nome da
+/// variável quando o do item não serve.
+async fn init_perguntando(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    vault: Option<&str>,
+) -> Result<(projeto::Projeto, Option<ItensNovos>)> {
+    let (vault_id, nome_do_cofre) = match vault {
+        Some(v) => (
+            resolve_vault_id(http, sess, keyset, v).await?,
+            v.to_string(),
+        ),
+        None => escolher_cofre(http, sess, keyset).await?,
+    };
+    let (_, trusted) = open_trusted_vault(http, sess, keyset, vault_id).await?;
+    let mut nomes: Vec<&str> = trusted
+        .snapshot
+        .items
+        .iter()
+        .map(|i| i.payload.nome.as_str())
+        .collect();
+    nomes.sort_unstable();
+    mostrar_itens(&nome_do_cofre, &nomes);
+    let resposta = read_line_prompt(t("init.escolher_itens"))?;
+    let mut mapa = projeto::Projeto::default();
+    let mut novos = Vec::new();
+    let mut escolhidos = BTreeSet::new();
+    for token in resposta.split([' ', ',']).filter(|t| !t.is_empty()) {
+        let (item, novo) = item_escolhido(token, &nomes)?;
+        // Repetido na resposta: entra uma vez só (e o valor de um item novo é pedido uma vez).
+        if !escolhidos.insert(item.clone()) {
+            continue;
+        }
+        if novo {
+            informar!("{}", tr!("init.criar", nome = item, cofre = nome_do_cofre));
+            let valor = read_secret_prompt(&tr!("prompt.valor", chave = item))?;
+            novos.push((item.clone(), valor));
+        }
+        mapa.env.insert(
+            nome_da_variavel(&item)?,
+            projeto::Referencia {
+                cofre: nome_do_cofre.clone(),
+                item,
+            },
+        );
+    }
+    Ok((mapa, Some((vault_id, nome_do_cofre, novos))))
+}
+
+/// O cofre do projeto, pela lista dos cofres da conta (número ou nome).
+async fn escolher_cofre(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+) -> Result<(Uuid, String)> {
+    let cofres = fetch_decrypted_vaults(http, sess, keyset).await?;
+    if cofres.is_empty() {
+        // Conta nova: sem isto, a pergunta viria com a lista vazia.
+        return Err(falha(Codigo::NaoEncontrado, t("init.sem_cofres")));
+    }
+    informar!("{}", t("init.cofres"));
+    for (i, (_, nome)) in cofres.iter().enumerate() {
+        informar!("{}", tr!("init.linha", n = i + 1, nome = nome));
+    }
+    let escolha = read_line_prompt(t("init.escolher_cofre"))?;
+    let escolha = escolha.trim();
+    let achado = escolha
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| cofres.get(i))
+        .or_else(|| cofres.iter().find(|(_, nome)| nome == escolha))
+        .ok_or_else(|| {
+            falha(
+                Codigo::NaoEncontrado,
+                tr!("init.cofre_invalido", escolha = escolha),
+            )
+        })?;
+    Ok((achado.0.vault_id, achado.1.clone()))
+}
+
+fn mostrar_itens(nome_do_cofre: &str, nomes: &[&str]) {
+    if nomes.is_empty() {
+        informar!("{}", tr!("init.sem_itens", cofre = nome_do_cofre));
+        return;
+    }
+    informar!("{}", tr!("init.itens", cofre = nome_do_cofre));
+    for (i, nome) in nomes.iter().enumerate() {
+        informar!("{}", tr!("init.linha", n = i + 1, nome = nome));
+    }
+}
+
+/// O item de uma resposta do `init` e se ele é novo: número da lista, nome existente ou nome novo.
+/// Um número fora da lista é engano de digitação, não o nome de um item novo.
+fn item_escolhido(token: &str, nomes: &[&str]) -> Result<(String, bool)> {
+    let existente = token
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| nomes.get(i))
+        .or_else(|| nomes.iter().find(|n| **n == token));
+    match existente {
+        Some(nome) => Ok((nome.to_string(), false)),
+        None if token.bytes().all(|b| b.is_ascii_digit()) => Err(falha(
+            Codigo::Uso,
+            tr!("init.numero_invalido", numero = token, total = nomes.len()),
+        )),
+        None => Ok((token.to_string(), true)),
+    }
+}
+
+/// O nome da variável: o do item quando serve; senão, perguntado (até três tentativas).
+fn nome_da_variavel(item: &str) -> Result<String> {
+    let mut variavel = item.to_string();
+    let mut tentativas = 0;
+    while !projeto::nome_valido(&variavel) {
+        tentativas += 1;
+        if tentativas > 3 {
+            return Err(falha(
+                Codigo::Uso,
+                tr!("projeto.variavel_invalida", nome = variavel),
+            ));
+        }
+        variavel = read_line_prompt(&tr!("init.nome_variavel", item = item))?
+            .trim()
+            .to_string();
+    }
+    Ok(variavel)
+}
+
+/// Pergunta sim ou não (pt e en); resposta vazia fica com o padrão.
+fn perguntar_sim(pergunta: &str, padrao: bool) -> Result<bool> {
+    let resposta = read_line_prompt(pergunta)?.trim().to_lowercase();
+    Ok(match resposta.as_str() {
+        "" => padrao,
+        "s" | "sim" | "y" | "yes" => true,
+        _ => false,
+    })
 }
 
 async fn cmd_item_get(
@@ -2782,13 +3238,13 @@ fn erro_sdk_por_codigo(codigo: &str) -> anyhow::Error {
 async fn load_secrets_for_exec(
     http: &reqwest::Client,
     vault_opt: Option<&str>,
-) -> Result<BTreeMap<String, String>> {
-    if std::env::var("COFFREBOX_TOKEN").is_ok() {
+) -> Result<BTreeMap<String, Zeroizing<String>>> {
+    if token_presente() {
         let client = coffrebox::Client::from_env().await.map_err(erro_do_sdk)?;
         let all = client.all().await.map_err(erro_do_sdk)?;
         let mut out = BTreeMap::new();
         for (k, v) in all {
-            out.insert(k, v.expose_secret().to_string());
+            out.insert(k, Zeroizing::new(v.expose_secret().to_string()));
         }
         return Ok(out);
     }
@@ -2802,39 +3258,18 @@ async fn load_secrets_for_exec(
 
     let mut out = BTreeMap::new();
     for item in &dec.items {
-        out.insert(item.payload.nome.clone(), item.payload.valor.clone());
+        out.insert(
+            item.payload.nome.clone(),
+            Zeroizing::new(item.payload.valor.clone()),
+        );
     }
     Ok(out)
 }
 
-async fn cmd_run(
-    http: &reqwest::Client,
-    vault_opt: Option<&str>,
-    comando: &[String],
-) -> Result<()> {
-    let secrets = load_secrets_for_exec(http, vault_opt).await?;
-    let (prog, args) = comando
-        .split_first()
-        .ok_or_else(|| falha(Codigo::Uso, t("execucao.vazio")))?;
-
-    let mut cmd = ProcessCommand::new(prog);
-    // O token do acesso abre o cofre inteiro a qualquer hora: o programa recebe só os segredos
-    // (a não ser que o próprio cofre tenha um item com esse nome).
-    cmd.args(args).env_remove("COFFREBOX_TOKEN").envs(&secrets);
-
-    // No Unix o programa toma o lugar da CLI no mesmo processo: recebe os sinais direto
-    // (`docker stop`, `systemctl stop`, Ctrl+C) e o código de saída é o dele.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let erro = cmd.exec();
-        Err(falha_ao_iniciar(&erro, prog))
-    }
-    #[cfg(not(unix))]
-    {
-        let status = cmd.status().map_err(|e| falha_ao_iniciar(&e, prog))?;
-        std::process::exit(status.code().unwrap_or(1));
-    }
+/// `COFFREBOX_TOKEN` definido e não vazio. No CI, um secret que falta chega vazio: vale como sem
+/// credencial, no `run`, no `env` e no `doctor`.
+pub(crate) fn token_presente() -> bool {
+    std::env::var("COFFREBOX_TOKEN").is_ok_and(|v| !v.trim().is_empty())
 }
 
 async fn cmd_env(
@@ -2856,7 +3291,11 @@ async fn cmd_env(
     };
     match formato {
         EnvFormatArg::Json => {
-            let json = serde_json::to_string_pretty(&secrets)?;
+            let documento: BTreeMap<&str, &str> = secrets
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let json = serde_json::to_string_pretty(&documento)?;
             println!("{}", valor_para_saida(&json, terminal));
         }
         EnvFormatArg::Dotenv => {
@@ -2897,6 +3336,34 @@ mod tests {
     fn parse<const N: usize>(args: [&str; N]) -> Result<Cli, clap::Error> {
         let m = i18n::comando(i18n::Idioma::PtBr).try_get_matches_from(args)?;
         Cli::from_arg_matches(&m)
+    }
+
+    #[test]
+    fn login_sem_servidor_informado_usa_o_padrao_e_diz() {
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(
+            servidor_do_login(None, None, None),
+            ("https://coffrebox.net".to_string(), true)
+        );
+        assert_eq!(
+            servidor_do_login(None, s(" "), None),
+            ("https://coffrebox.net".to_string(), true)
+        );
+        let opcao = "https://opcao.ficticio.local";
+        let ambiente = "https://ambiente.ficticio.local";
+        let anterior = "https://anterior.ficticio.local";
+        assert_eq!(
+            servidor_do_login(s(&format!("{opcao}/")), s(ambiente), s(anterior)),
+            (opcao.to_string(), false)
+        );
+        assert_eq!(
+            servidor_do_login(None, s(ambiente), s(anterior)),
+            (ambiente.to_string(), false)
+        );
+        assert_eq!(
+            servidor_do_login(None, None, s(anterior)),
+            (anterior.to_string(), false)
+        );
     }
 
     #[test]

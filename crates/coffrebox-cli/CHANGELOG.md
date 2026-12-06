@@ -1,5 +1,56 @@
 # Histórico de mudanças
 
+## 0.4.0
+
+Do zero ao programa lendo um segredo em três comandos: `coffre login`, `coffre init` e `coffre run`. É também a
+primeira versão com release assinada e instalação de uma linha.
+
+### Instalação de uma linha e release assinada
+
+```sh
+curl -fsSL https://coffrebox.net/install.sh | sh
+```
+
+No Windows, `irm https://coffrebox.net/install.ps1 | iex`. O instalador confere a assinatura SSH do `SHA256SUMS`
+(chave do dono do projeto, fora do GitHub) e depois o checksum, e instala em `~/.local/bin` sem `sudo`. Precisa do
+OpenSSH 8.1 ou mais novo. A chave pública e a conferência à mão estão em
+<https://coffrebox.net/docs/seguranca#releases-assinadas>. As versões antes da 0.4.0 não são assinadas.
+
+### `.coffrebox.toml` e `coffre init`
+
+O `.coffrebox.toml` diz o que o projeto usa do cofre, só com nomes (`DATABASE_URL = "cofre/item"`), e pode ir
+para o Git. `coffre init` cria o arquivo perguntando o cofre e os itens; um nome novo vira item, com o valor pedido
+sem eco. Para scripts, `--vault`, `--env`, `--file` e `--yes` fazem o mesmo sem perguntas e não criam item. Numa
+conta sem cofre, o `init` diz como criar um (código 7). A CLI só usa um `.coffrebox.toml` seu, que outros usuários
+não podem gravar; outro sai com 3. Variáveis que mudam como o programa carrega código (`LD_*`, `PATH`,
+`NODE_OPTIONS` e afins) funcionam, com um aviso no `run`.
+
+### `coffre run` com o projeto, `--file` e `--mask`
+
+- Sem `--vault`, o `run` entrega só os itens do `.coffrebox.toml` da pasta ou de uma acima, até a raiz do
+  repositório. Item mapeado que não existe sai com 7 antes de rodar o programa. Com `COFFREBOX_TOKEN`, o mapa vale
+  pelo nome do item no cofre da credencial.
+- `--file NOME=cofre/item` grava o valor num arquivo `0600` em `$XDG_RUNTIME_DIR` e põe o caminho em `NOME`; o
+  arquivo é apagado quando o programa termina. Sem `$XDG_RUNTIME_DIR`, recusa com 3.
+- `--mask` troca por `***` os valores entregues que aparecerem na saída do programa. É ajuda contra acidente, não
+  barreira.
+- Com `--file` ou `--mask`, a CLI fica como processo pai: repassa os sinais, sai com o código do programa e, no
+  Linux, o programa não consegue ler o ambiente nem a memória dela.
+- **Muda:** o programa não recebe mais `COFFREBOX_SESSION_FILE`, `COFFREBOX_TRUST_FILE` nem
+  `COFFREBOX_NO_KEYRING` (o `COFFREBOX_TOKEN` já não ia), a não ser que um item mapeado tenha esse nome.
+
+### `coffre doctor`
+
+Confere a versão da CLI, o servidor, o relógio, a sessão, as permissões dos arquivos locais, o `.coffrebox.toml`
+e a credencial de aplicação, e diz como corrigir cada falha. Só lê: não grava nada e não mostra valor nem token.
+Sai com o código da primeira falha; `--json` devolve a lista em `checks`.
+
+### Outras mudanças
+
+- `coffre login` diz sempre o servidor antes de pedir a senha. Sem `--server`, sem `COFFREBOX_URL` e sem sessão
+  anterior, usa `https://coffrebox.net`.
+- `COFFREBOX_TOKEN` vazio (um secret que faltou no CI) conta como sem credencial.
+
 ## 0.3.0
 
 Contrato para scripts e agentes. Quebra três comportamentos da 0.2.x: os códigos de saída, o formato das

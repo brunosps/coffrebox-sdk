@@ -13,9 +13,16 @@ secrets vault: the server stores your secrets but can never read them.
 
 ## Install
 
-Prebuilt binaries for Linux (static, any distribution), macOS and Windows, with a `SHA256SUMS`
-file, are attached to each [GitHub release](https://github.com/brunosps/coffrebox-sdk/releases).
-Or build from source (Rust 1.89+):
+```sh
+curl -fsSL https://coffrebox.net/install.sh | sh
+```
+
+On Windows: `powershell -ExecutionPolicy Bypass -c "irm https://coffrebox.net/install.ps1 | iex"`.
+The installer downloads the binary for your system from the latest
+[GitHub release](https://github.com/brunosps/coffrebox-sdk/releases), checks the release owner's
+SSH signature over `SHA256SUMS` and the checksum, and installs it to `~/.local/bin` without `sudo`.
+Prebuilt binaries cover Linux (static, any distribution), macOS and Windows. Or build from source
+(Rust 1.89+):
 
 ```sh
 cargo install coffrebox-cli --locked
@@ -24,15 +31,17 @@ cargo install coffrebox-cli --locked
 ## Use
 
 ```sh
+# On your computer, with your own account
+coffre login                  # email, master password and authenticator app code
+coffre init                   # pick a vault and the items this project uses: writes .coffrebox.toml
+coffre run -- npm run dev     # the program gets those items as environment variables
+
 # On a server or in CI: COFFREBOX_URL and COFFREBOX_TOKEN are in the environment
 coffre run -- node server.js
-
-# On your computer, with your own account
-coffre login --server https://coffrebox.net --email you@example.com
-coffre run --vault "Payments API" -- npm run dev
 ```
 
-With `COFFREBOX_TOKEN` set, the CLI reads that access's vault and the token is **not** passed to
+`.coffrebox.toml` only holds names (`DATABASE_URL = "vault/item"`), never values, so it can be
+committed. With `COFFREBOX_TOKEN` set, the CLI reads that access's vault and the token is **not** passed to
 the program, which only receives the secrets. On Linux and macOS the program replaces the CLI in
 the same process, so it gets signals directly and its exit code is the CLI's exit code.
 

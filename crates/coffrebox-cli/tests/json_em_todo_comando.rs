@@ -67,6 +67,9 @@ enum Esperado {
     Documento(fn(&Value)),
     /// Erro: o JSON de erro no stderr com este `code`, e nada no stdout.
     Erro(&'static str),
+    /// Relatório (`doctor`): o documento no stdout, conferido pela função, e o código de saída da
+    /// primeira verificação que falhou.
+    Relatorio(fn(&Value)),
 }
 
 struct Caso {
@@ -157,6 +160,17 @@ fn caso_de(folha: &str, vault: &str, porta_fechada: &str) -> Option<Caso> {
             &["ls", vault],
             Esperado::Documento(|d| assert_eq!(d["items"][0]["name"], "CHAVE_FICTICIA")),
         ),
+        "init" => caso(
+            &["init", "--vault", vault, "--env", "CHAVE_FICTICIA", "--yes"],
+            Esperado::Documento(|d| {
+                assert!(d["env"]["CHAVE_FICTICIA"].as_str().is_some());
+                assert!(
+                    d["path"]
+                        .as_str()
+                        .is_some_and(|p| p.ends_with(".coffrebox.toml"))
+                );
+            }),
+        ),
         "rm" => caso(&["rm", vault, "NAO_EXISTE"], Esperado::Erro("not_found")),
         "history" => caso(
             &["history", vault, "NAO_EXISTE"],
@@ -175,6 +189,28 @@ fn caso_de(folha: &str, vault: &str, porta_fechada: &str) -> Option<Caso> {
         ),
         "member rm" => caso(&["member", "rm", vault, "p@ficticio.local"], sem_sessao),
         "run" => caso(&["run", "--vault", vault, "--", "true"], sem_sessao),
+        "doctor" => caso(
+            &["doctor"],
+            Esperado::Relatorio(|d| {
+                let nomes: Vec<&str> = d["checks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c["check"].as_str().unwrap())
+                    .collect();
+                assert_eq!(
+                    nomes,
+                    [
+                        "cli_version",
+                        "server",
+                        "clock",
+                        "session",
+                        "local_files",
+                        "project"
+                    ]
+                );
+            }),
+        ),
         "completions" => caso(
             &["completions", "bash"],
             Esperado::Documento(|d| assert_eq!(d["shell"], "bash")),
@@ -191,6 +227,7 @@ fn caso_de(folha: &str, vault: &str, porta_fechada: &str) -> Option<Caso> {
 fn saida_de(code: &str) -> i32 {
     match code {
         "usage" => 2,
+        "invalid_config" => 3,
         "session_missing" => 4,
         "not_found" => 7,
         "unavailable" => 9,
@@ -208,6 +245,7 @@ async fn rodar(caso: &Caso, home: &Path) -> Output {
     let mut args: Vec<&str> = vec!["--json"];
     args.extend(caso.args.iter().map(String::as_str));
     let mut cmd = comando(&args, home);
+    cmd.current_dir(home);
     if caso.stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }
@@ -261,6 +299,19 @@ async fn todo_comando_aceita_json() {
                 let doc: Value = serde_json::from_str(&stdout)
                     .unwrap_or_else(|e| panic!("{folha}: stdout não é um JSON só ({e}): {stdout}"));
                 conferir(&doc);
+            }
+            Esperado::Relatorio(conferir) => {
+                let doc: Value = serde_json::from_str(&stdout)
+                    .unwrap_or_else(|e| panic!("{folha}: stdout não é um JSON só ({e}): {stdout}"));
+                conferir(&doc);
+                let primeira = doc["checks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c["status"] == "failure")
+                    .map(|c| c["code"].as_str().unwrap().to_string());
+                let esperado = primeira.as_deref().map_or(0, saida_de);
+                assert_eq!(out.status.code(), Some(esperado), "{folha}: {stdout}");
             }
             Esperado::Erro(code) => {
                 assert!(

@@ -29,6 +29,7 @@ opt-level = 2
 opt-level = 2
 
 [workspace.dependencies]
+aho-corasick = "1.1"
 anyhow = "1"
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 axum = { version = "0.8", features = ["macros"] }
@@ -42,7 +43,9 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 hex = "0.4"
 hkdf = "0.13"
 hpke = { version = "0.15", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
+httpdate = "1.0"
 keyring = "4"
+nix = { version = "0.31", default-features = false, features = ["process", "signal", "user"] }
 proptest = "1.6"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rpassword = "7"
@@ -53,6 +56,7 @@ sha2 = "0.11"
 subtle = "2.6"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+toml = "0.8"
 tracing = "0.1"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["serde"] }

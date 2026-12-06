@@ -122,7 +122,8 @@
     "erro_dica": "{e} {dica}"
   },
   "login": {
-    "servidor": "Informe --server URL ou defina COFFREBOX_URL.",
+    "servidor_padrao": "Servidor: {url} (o padrão; outro com --server ou COFFREBOX_URL).",
+    "servidor": "Servidor: {url}.",
     "prelogin": "Falha ao consultar parâmetros de login ({status}).",
     "sem_app": "Esta conta ainda não tem o app autenticador ligado.",
     "falha": "Falha de autenticação (HTTP {status}). {msg}",
@@ -224,7 +225,16 @@
   "execucao": {
     "vault": "Informe --vault NAME_OR_ID (ou defina COFFREBOX_TOKEN).",
     "vazio": "Comando vazio",
-    "falha": "Falha ao executar '{prog}'"
+    "falha": "Falha ao executar '{prog}'",
+    "sem_projeto": "Nenhum .coffrebox.toml nesta pasta nem acima (até a raiz do repositório). Rode coffre init, passe --vault NOME_OU_ID ou defina COFFREBOX_TOKEN.",
+    "toml_ignorado": "Aviso: com --vault o programa recebe todos os itens do cofre; {caminho} foi ignorado.",
+    "variavel_perigosa": "Aviso: {caminho} entrega {nomes}, que muda como o programa carrega código. Rode só se você confia em quem escreveu esse arquivo.",
+    "faltando": "Itens mapeados que não existem: {itens}. O programa não foi executado.",
+    "duplicado": "{nome} está no mapa de variáveis e em --file; deixe em um só.",
+    "sem_runtime": "--file grava o arquivo em $XDG_RUNTIME_DIR, que não está definido como caminho absoluto. Nada foi gravado. No macOS e no Windows, --file ainda não funciona.",
+    "runtime_inseguro": "{caminho} não é uma pasta só sua (precisa ser sua e sem escrita para outros, e a do Coffrebox, 0700). O --file não grava segredo ali.",
+    "proteger": "Não consegui proteger o processo da CLI antes de rodar o programa ({erro}); nada foi executado.",
+    "preparar": "Falha ao preparar a pasta dos arquivos em {caminho}: {erro}"
   },
   "ajuda": {
     "about": "Coffrebox — O servidor guarda. Só você abre.",
@@ -250,7 +260,7 @@
       "about": "Entra com e-mail, senha mestra e código do app autenticador",
       "long_about": "Entra com e-mail, senha mestra e código do app autenticador. A senha mestra nunca vai ao servidor.",
       "args": {
-        "server": "Endereço do servidor",
+        "server": "Endereço do servidor; sem ele, COFFREBOX_URL, o da sessão anterior ou https://coffrebox.net",
         "email": "Endereço de e-mail",
         "totp": "Código de 6 dígitos do app autenticador; sem ele, a CLI pergunta",
         "recuperacao": "Código de recuperação, no lugar do código do app (vale uma vez)",
@@ -394,6 +404,18 @@
       },
       "after_help": "$(coffre get …) exige --reveal. Para executar um programa com os segredos, use coffre run --vault <cofre> -- <comando>."
     },
+    "init": {
+      "about": "Cria o .coffrebox.toml do projeto: variáveis de ambiente e arquivos ligados a itens do cofre, sem valores",
+      "long_about": "Cria o .coffrebox.toml do projeto: variáveis de ambiente e arquivos ligados a itens do cofre, sem valores",
+      "args": {
+        "vault": "Cofre dos itens (nome ou ID)",
+        "env": "Variável e item: NOME, NOME=item ou NOME=cofre/item; repetível",
+        "file": "Variável que recebe o caminho de um arquivo com o item: NOME=item ou NOME=cofre/item; repetível",
+        "yes": "Confirma sem perguntar, inclusive sobrescrever o arquivo",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    },
     "ls": {
       "about": "Lista as chaves presentes em um cofre",
       "long_about": "Lista as chaves presentes em um cofre",
@@ -502,9 +524,11 @@
     },
     "run": {
       "about": "Executa um processo filho com os segredos no ambiente",
-      "long_about": "Executa um processo filho com os segredos no ambiente",
+      "long_about": "Executa um programa com os segredos no ambiente.\n\nDe onde vêm os itens:\n  --vault NOME      todos os itens do cofre (o .coffrebox.toml é ignorado);\n  sem --vault       os itens mapeados no .coffrebox.toml desta pasta ou de uma acima, até a raiz do repositório;\n  COFFREBOX_TOKEN   o cofre da credencial: o mapa do .coffrebox.toml vale pelos nomes dos itens (a parte do cofre não conta); sem o arquivo, todos os itens.\n\nO programa não recebe COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE nem COFFREBOX_NO_KEYRING, salvo item mapeado com esse nome. Sem --file e sem --mask, o programa toma o lugar da CLI no mesmo processo; com eles, a CLI fica para apagar os arquivos e repassa os sinais.",
       "args": {
         "vault": "Nome ou ID do cofre",
+        "file": "Grava o item num arquivo em $XDG_RUNTIME_DIR (0600, apagado no fim) e põe o caminho na variável NAME; repetível",
+        "mask": "Troca por *** cada valor entregue que aparecer na saída do programa (ajuda contra acidente, não barreira)",
         "comando": "Programa e argumentos que recebem os segredos",
         "help": "Mostra a ajuda",
         "version": "Mostra a versão"
@@ -530,6 +554,14 @@
         "version": "Mostra a versão"
       },
       "after_help": "eval \"$(coffre env)\" exige --reveal. Para executar um programa com os segredos, use coffre run --vault <cofre> -- <comando>. O aviso de texto claro continua no stderr."
+    },
+    "doctor": {
+      "about": "Confere a instalação, a sessão, o servidor e o projeto, sem gravar nada",
+      "long_about": "Confere a versão da CLI, o servidor, o relógio, a sessão, os arquivos locais, o .coffrebox.toml da pasta e, com COFFREBOX_TOKEN, a credencial de aplicação. Cada linha sai como ok, aviso ou falha, com o próximo passo. Não grava nada e não mostra valores. Sai com 0 sem falha; com falha, com o código da primeira.",
+      "args": {
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
     },
     "template": "{before-help}{about-with-newline}\nUso: {usage}\n\n{all-args}{after-help}"
   },
@@ -566,7 +598,7 @@
     "internal_error": {
       "saida": "1",
       "ancora": "1-erro-inesperado",
-      "dica": "Isso não devia acontecer. Se continuar, abra uma issue em github.com/brunosps/coffrebox-sdk com a mensagem, sem valores de segredo."
+      "dica": "Isso não devia acontecer. Rode coffre doctor; se continuar, abra uma issue em github.com/brunosps/coffrebox-sdk com a mensagem, sem valores de segredo."
     },
     "usage": {
       "saida": "2",
@@ -606,7 +638,7 @@
     "unavailable": {
       "saida": "9",
       "ancora": "9-servidor-indisponivel",
-      "dica": "Tente de novo em instantes e confira a rede e o endereço do servidor da sessão."
+      "dica": "Tente de novo em instantes; coffre doctor confere a rede e o endereço do servidor."
     },
     "trust_refused": {
       "saida": "10",
@@ -617,6 +649,113 @@
       "saida": "77",
       "ancora": "77-saida-recusada",
       "dica": "Para mandar o valor a um arquivo ou outro programa, use `--reveal`, ou rode o programa com `coffre run`."
+    }
+  },
+  "projeto": {
+    "cabecalho": "# .coffrebox.toml: só nomes, nenhum valor. Pode ir para o Git.\n# Guia: https://coffrebox.net/docs/cli#coffrebox-toml",
+    "toml_invalido": "{caminho}, linha {linha}: o arquivo não é um TOML válido ({erro}).",
+    "versao": "{caminho}: a versão {versao} do arquivo é de uma CLI mais nova. Atualize a CLI.",
+    "nome_invalido": "{caminho}: \"{nome}\" não serve como nome de variável (letras sem acento, números e _, sem começar por número).",
+    "referencia": "{caminho}: em [{secao}], {nome} precisa apontar para \"cofre/item\".",
+    "duplicado": "{caminho}: {nome} está em [env] e em [files]; deixe em um só.",
+    "opcao_invalida": "\"{valor}\" não serve para {opcao}: use NOME=item ou NOME=cofre/item.",
+    "sem_vault": "Diga o cofre com --vault, ou use NOME=cofre/item.",
+    "variavel_invalida": "\"{nome}\" não serve como nome de variável (letras sem acento, números e _, sem começar por número).",
+    "outro_dono": "{caminho} é de outro usuário ou outros usuários podem gravar nele, e o Coffrebox só usa um .coffrebox.toml seu. Confira o conteúdo e corrija o dono ou as permissões (chmod o-w).",
+    "ilegivel": "{caminho}: não deu para ler o arquivo ({erro})."
+  },
+  "init": {
+    "faltando": "Itens que não existem: {itens}. Crie com coffre set, ou rode coffre init sem --env para criar pelo prompt.",
+    "existe": "{caminho} já existe. Use --yes para sobrescrever.",
+    "sobrescrever": "{caminho} já existe. Sobrescrever? [s/N] ",
+    "cancelado": "Nada foi gravado.",
+    "vazio": "Nenhuma variável escolhida; nada foi gravado.",
+    "cofres": "Cofres:",
+    "linha": "  {n}. {nome}",
+    "escolher_cofre": "Cofre (número ou nome): ",
+    "cofre_invalido": "\"{escolha}\" não é um dos cofres listados.",
+    "sem_cofres": "Você ainda não tem cofre. Crie um com coffre vault create <nome> --type app (ou em Novo cofre, no cofre web) e rode coffre init de novo.",
+    "itens": "Itens de {cofre}:",
+    "sem_itens": "O cofre {cofre} ainda não tem itens.",
+    "escolher_itens": "Itens do projeto (números ou nomes, separados por espaço; um nome novo cria o item): ",
+    "criar": "\"{nome}\" não existe em {cofre}: vou criar.",
+    "numero_invalido": "\"{numero}\" não é um número da lista (1 a {total}). Nada foi gravado.",
+    "nome_variavel": "Nome da variável para \"{item}\": ",
+    "previa": "O arquivo vai ficar assim:",
+    "gravar": "Gravar {caminho}? [S/n] ",
+    "gravado": "{caminho} gravado com {n} variáveis. Rode o programa com: coffre run -- <comando>",
+    "gravado_uma": "{caminho} gravado com 1 variável. Rode o programa com: coffre run -- <comando>",
+    "criados": "Itens criados em {cofre}: {itens}."
+  },
+  "doctor": {
+    "estado": {
+      "ok": "ok",
+      "aviso": "aviso",
+      "falha": "falha"
+    },
+    "nome": {
+      "cli_version": "versão da CLI",
+      "server": "servidor",
+      "clock": "relógio",
+      "session": "sessão",
+      "local_files": "arquivos locais",
+      "project": "projeto",
+      "app_credential": "credencial de aplicação"
+    },
+    "versao": {
+      "ok": "{atual}, a mais nova",
+      "nova": "{atual}; a {ultima} já saiu",
+      "nova_passo": "Instale a versão nova pela linha de instalação de coffrebox.net/docs/cli#instalar.",
+      "sem_conferir": "{atual}; não deu para conferir a última release",
+      "sem_conferir_passo": "Confira em github.com/brunosps/coffrebox-sdk/releases."
+    },
+    "servidor": {
+      "ok": "{url} responde, com API e formato compatíveis",
+      "http": "respondeu HTTP {status}",
+      "sem_resposta": "{url} não respondeu: {erro}",
+      "sem_resposta_passo": "Confira a rede e o endereço: --server no login, COFFREBOX_URL ou o da sessão.",
+      "estranho": "{url} não é um servidor Coffrebox",
+      "estranho_passo": "Confira o endereço: --server no login, COFFREBOX_URL ou o da sessão.",
+      "incompativel": "{url} usa a API {api} e o formato {formato}, que esta CLI não conhece"
+    },
+    "relogio": {
+      "diferenca": "{segundos} s {sentido} em relação ao servidor",
+      "adiantado": "adiantado",
+      "atrasado": "atrasado",
+      "sem_hora": "não deu para conferir: sem a hora do servidor",
+      "passo": "Acerte o relógio pela rede (NTP): os códigos do app autenticador dependem dele."
+    },
+    "sessao": {
+      "ok": "{email} em {url}",
+      "so_token": "nenhuma; com COFFREBOX_TOKEN, run e env usam a credencial de aplicação",
+      "recusada": "o servidor recusou a sessão (HTTP {status})"
+    },
+    "arquivos": {
+      "expostos": "outros usuários podem ler {caminhos}",
+      "expostos_passo": "Deixe só para você: chmod 600 no arquivo e chmod 700 na pasta.",
+      "chaveiro": "sessão no chaveiro do sistema",
+      "nada": "nenhuma sessão guardada neste computador",
+      "chaveiro_desligado": "sessão em arquivo 0600; o chaveiro foi desligado (COFFREBOX_NO_KEYRING ou COFFREBOX_SESSION_FILE)",
+      "sem_chaveiro": "sem chaveiro do sistema: a sessão está num arquivo 0600",
+      "sem_chaveiro_passo": "Num computador pessoal, ligue o chaveiro (Keychain, Credential Manager ou Secret Service) e entre de novo."
+    },
+    "projeto": {
+      "sem_arquivo": "nenhum .coffrebox.toml nesta pasta",
+      "ok": "{caminho}: os {n} itens existem",
+      "faltando": "{caminho}: faltam {itens}",
+      "faltando_passo": "Crie os itens com coffre set ou corrija o arquivo com coffre init.",
+      "sem_sessao": "não conferido sem sessão",
+      "sem_sessao_passo": "Entre com coffre login.",
+      "sem_credencial": "não conferido: a credencial de aplicação não abriu o cofre"
+    },
+    "credencial": {
+      "ok": "autentica e abre o cofre {cofre} ({n} itens)",
+      "sem_url": "COFFREBOX_URL não está definido",
+      "formato": "COFFREBOX_TOKEN não tem o formato de uma credencial de aplicação",
+      "resposta": "o servidor respondeu algo que a CLI não entende",
+      "recusada": "o servidor recusou a credencial ({status} {code})",
+      "outro_cofre": "o servidor mandou um cofre que não é o da credencial",
+      "cofre": "o cofre da credencial não passou na conferência: {erro}"
     }
   }
 }

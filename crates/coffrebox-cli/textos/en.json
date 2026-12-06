@@ -122,7 +122,8 @@
     "erro_dica": "{e} {dica}"
   },
   "login": {
-    "servidor": "Pass --server URL or set COFFREBOX_URL.",
+    "servidor_padrao": "Server: {url} (the default; pick another with --server or COFFREBOX_URL).",
+    "servidor": "Server: {url}.",
     "prelogin": "Failed to fetch login parameters ({status}).",
     "sem_app": "This account does not have the authenticator app enabled yet.",
     "falha": "Authentication failed (HTTP {status}). {msg}",
@@ -224,7 +225,16 @@
   "execucao": {
     "vault": "Pass --vault NAME_OR_ID (or set COFFREBOX_TOKEN).",
     "vazio": "Empty command",
-    "falha": "Failed to execute '{prog}'"
+    "falha": "Failed to execute '{prog}'",
+    "sem_projeto": "No .coffrebox.toml in this folder or above (up to the repository root). Run coffre init, pass --vault NAME_OR_ID or set COFFREBOX_TOKEN.",
+    "toml_ignorado": "Warning: with --vault the program gets every item in the vault; {caminho} was ignored.",
+    "variavel_perigosa": "Warning: {caminho} sets {nomes}, which changes how the program loads code. Only run it if you trust whoever wrote that file.",
+    "faltando": "Mapped items that do not exist: {itens}. The program was not run.",
+    "duplicado": "{nome} is both in the variable map and in --file; keep it in one.",
+    "sem_runtime": "--file writes the file under $XDG_RUNTIME_DIR, which is not set to an absolute path. Nothing was written. --file does not work on macOS and Windows yet.",
+    "runtime_inseguro": "{caminho} is not a folder only you can use (it must be yours and not writable by others, and Coffrebox's own folder must be 0700). --file will not write a secret there.",
+    "proteger": "Could not protect the CLI process before running the program ({erro}); nothing was run.",
+    "preparar": "Could not prepare the files folder at {caminho}: {erro}"
   },
   "ajuda": {
     "about": "Coffrebox — The server stores it. Only you can open it.",
@@ -250,7 +260,7 @@
       "about": "Sign in with email, master password and authenticator app code",
       "long_about": "Sign in with email, master password and authenticator app code. The master password never goes to the server.",
       "args": {
-        "server": "Server URL",
+        "server": "Server URL; without it, COFFREBOX_URL, the previous session's server or https://coffrebox.net",
         "email": "Email address",
         "totp": "6-digit authenticator app code; prompt if omitted",
         "recuperacao": "Recovery code instead of the app code (single use)",
@@ -394,6 +404,18 @@
       },
       "after_help": "$(coffre get …) requires --reveal. To run a program with secrets, use coffre run --vault <vault> -- <command>."
     },
+    "init": {
+      "about": "Create the project's .coffrebox.toml: environment variables and files linked to vault items, without values",
+      "long_about": "Create the project's .coffrebox.toml: environment variables and files linked to vault items, without values",
+      "args": {
+        "vault": "Vault of the items (name or ID)",
+        "env": "Variable and item: NAME, NAME=item or NAME=vault/item; repeatable",
+        "file": "Variable that gets the path of a file with the item: NAME=item or NAME=vault/item; repeatable",
+        "yes": "Confirm without asking, including overwriting the file",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
     "ls": {
       "about": "List the keys in a vault",
       "long_about": "List the keys in a vault",
@@ -502,9 +524,11 @@
     },
     "run": {
       "about": "Run a child process with secrets in its environment",
-      "long_about": "Run a child process with secrets in its environment",
+      "long_about": "Run a program with secrets in its environment.\n\nWhere the items come from:\n  --vault NAME      every item in the vault (.coffrebox.toml is ignored);\n  without --vault   the items mapped in .coffrebox.toml in this folder or one above, up to the repository root;\n  COFFREBOX_TOKEN   the credential's vault: the .coffrebox.toml map applies by item name (the vault part is ignored); without the file, every item.\n\nThe program does not get COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE or COFFREBOX_NO_KEYRING, unless a mapped item has that name. Without --file and --mask, the program replaces the CLI in the same process; with them, the CLI stays to delete the files and forwards signals.",
       "args": {
         "vault": "Vault name or ID",
+        "file": "Write the item to a file under $XDG_RUNTIME_DIR (0600, deleted at the end) and put its path in variable NAME; repeatable",
+        "mask": "Replace with *** every delivered value that shows up in the program's output (a guard against accidents, not a barrier)",
         "comando": "Program and arguments to receive the secrets",
         "help": "Show help",
         "version": "Show version"
@@ -530,6 +554,14 @@
         "version": "Show version"
       },
       "after_help": "eval \"$(coffre env)\" requires --reveal. To run a program with secrets, use coffre run --vault <vault> -- <command>. The plaintext warning remains on stderr."
+    },
+    "doctor": {
+      "about": "Check the installation, session, server and project without writing anything",
+      "long_about": "Checks the CLI version, the server, the clock, the session, the local files, the folder's .coffrebox.toml and, with COFFREBOX_TOKEN, the application credential. Each line is ok, warning or failure, with the next step. Writes nothing and shows no values. Exits 0 without failures; otherwise with the code of the first failure.",
+      "args": {
+        "help": "Show help",
+        "version": "Show version"
+      }
     },
     "template": "{before-help}{about-with-newline}\nUsage: {usage}\n\n{all-args}{after-help}"
   },
@@ -566,7 +598,7 @@
     "internal_error": {
       "saida": "1",
       "ancora": "1-unexpected-error",
-      "dica": "This should not happen. If it persists, open an issue at github.com/brunosps/coffrebox-sdk with the message, without secret values."
+      "dica": "This should not happen. Run coffre doctor; if it persists, open an issue at github.com/brunosps/coffrebox-sdk with the message, without secret values."
     },
     "usage": {
       "saida": "2",
@@ -606,7 +638,7 @@
     "unavailable": {
       "saida": "9",
       "ancora": "9-server-unavailable",
-      "dica": "Try again in a moment and check the network and the session's server address."
+      "dica": "Try again in a moment; coffre doctor checks the network and the server address."
     },
     "trust_refused": {
       "saida": "10",
@@ -617,6 +649,113 @@
       "saida": "77",
       "ancora": "77-output-refused",
       "dica": "To send the value to a file or another program, use `--reveal`, or run the program with `coffre run`."
+    }
+  },
+  "projeto": {
+    "cabecalho": "# .coffrebox.toml: names only, no values. Safe to commit to Git.\n# Guide: https://coffrebox.net/docs/en/cli#coffrebox-toml",
+    "toml_invalido": "{caminho}, line {linha}: the file is not valid TOML ({erro}).",
+    "versao": "{caminho}: version {versao} of the file comes from a newer CLI. Update the CLI.",
+    "nome_invalido": "{caminho}: \"{nome}\" is not a valid variable name (ASCII letters, digits and _, not starting with a digit).",
+    "referencia": "{caminho}: in [{secao}], {nome} must point to \"vault/item\".",
+    "duplicado": "{caminho}: {nome} is in both [env] and [files]; keep it in one.",
+    "opcao_invalida": "\"{valor}\" does not fit {opcao}: use NAME=item or NAME=vault/item.",
+    "sem_vault": "Name the vault with --vault, or use NAME=vault/item.",
+    "variavel_invalida": "\"{nome}\" is not a valid variable name (ASCII letters, digits and _, not starting with a digit).",
+    "outro_dono": "{caminho} belongs to another user or other users can write to it, and Coffrebox only uses a .coffrebox.toml of your own. Check its contents and fix the owner or permissions (chmod o-w).",
+    "ilegivel": "{caminho}: could not read the file ({erro})."
+  },
+  "init": {
+    "faltando": "Items that do not exist: {itens}. Create them with coffre set, or run coffre init without --env to create them at the prompt.",
+    "existe": "{caminho} already exists. Use --yes to overwrite it.",
+    "sobrescrever": "{caminho} already exists. Overwrite? [y/N] ",
+    "cancelado": "Nothing was written.",
+    "vazio": "No variable chosen; nothing was written.",
+    "cofres": "Vaults:",
+    "linha": "  {n}. {nome}",
+    "escolher_cofre": "Vault (number or name): ",
+    "cofre_invalido": "\"{escolha}\" is not one of the listed vaults.",
+    "sem_cofres": "You have no vault yet. Create one with coffre vault create <name> --type app (or with New vault in the web vault) and run coffre init again.",
+    "itens": "Items in {cofre}:",
+    "sem_itens": "The vault {cofre} has no items yet.",
+    "escolher_itens": "Project items (numbers or names, separated by spaces; a new name creates the item): ",
+    "criar": "\"{nome}\" does not exist in {cofre}: it will be created.",
+    "numero_invalido": "\"{numero}\" is not a number from the list (1 to {total}). Nothing was written.",
+    "nome_variavel": "Variable name for \"{item}\": ",
+    "previa": "The file will look like this:",
+    "gravar": "Write {caminho}? [Y/n] ",
+    "gravado": "{caminho} written with {n} variables. Run your program with: coffre run -- <command>",
+    "gravado_uma": "{caminho} written with 1 variable. Run your program with: coffre run -- <command>",
+    "criados": "Items created in {cofre}: {itens}."
+  },
+  "doctor": {
+    "estado": {
+      "ok": "ok",
+      "aviso": "warn",
+      "falha": "fail"
+    },
+    "nome": {
+      "cli_version": "CLI version",
+      "server": "server",
+      "clock": "clock",
+      "session": "session",
+      "local_files": "local files",
+      "project": "project",
+      "app_credential": "application credential"
+    },
+    "versao": {
+      "ok": "{atual}, the latest",
+      "nova": "{atual}; {ultima} is out",
+      "nova_passo": "Install the new version with the install line at coffrebox.net/docs/cli#install.",
+      "sem_conferir": "{atual}; could not check the latest release",
+      "sem_conferir_passo": "Check github.com/brunosps/coffrebox-sdk/releases."
+    },
+    "servidor": {
+      "ok": "{url} answers, with a compatible API and format",
+      "http": "answered HTTP {status}",
+      "sem_resposta": "{url} did not answer: {erro}",
+      "sem_resposta_passo": "Check the network and the address: --server on login, COFFREBOX_URL or the session's.",
+      "estranho": "{url} is not a Coffrebox server",
+      "estranho_passo": "Check the address: --server on login, COFFREBOX_URL or the session's.",
+      "incompativel": "{url} uses API {api} and format {formato}, which this CLI does not know"
+    },
+    "relogio": {
+      "diferenca": "{segundos} s {sentido} the server",
+      "adiantado": "ahead of",
+      "atrasado": "behind",
+      "sem_hora": "could not check: no time from the server",
+      "passo": "Sync the clock over the network (NTP): authenticator app codes depend on it."
+    },
+    "sessao": {
+      "ok": "{email} at {url}",
+      "so_token": "none; with COFFREBOX_TOKEN, run and env use the application credential",
+      "recusada": "the server refused the session (HTTP {status})"
+    },
+    "arquivos": {
+      "expostos": "other users can read {caminhos}",
+      "expostos_passo": "Keep them to yourself: chmod 600 on the file and chmod 700 on the folder.",
+      "chaveiro": "session in the system keyring",
+      "nada": "no session stored on this computer",
+      "chaveiro_desligado": "session in a 0600 file; the keyring was turned off (COFFREBOX_NO_KEYRING or COFFREBOX_SESSION_FILE)",
+      "sem_chaveiro": "no system keyring: the session is in a 0600 file",
+      "sem_chaveiro_passo": "On a personal computer, enable the keyring (Keychain, Credential Manager or Secret Service) and sign in again."
+    },
+    "projeto": {
+      "sem_arquivo": "no .coffrebox.toml in this folder",
+      "ok": "{caminho}: all {n} items exist",
+      "faltando": "{caminho}: missing {itens}",
+      "faltando_passo": "Create the items with coffre set or fix the file with coffre init.",
+      "sem_sessao": "not checked without a session",
+      "sem_sessao_passo": "Sign in with coffre login.",
+      "sem_credencial": "not checked: the application credential did not open the vault"
+    },
+    "credencial": {
+      "ok": "authenticates and opens vault {cofre} ({n} items)",
+      "sem_url": "COFFREBOX_URL is not set",
+      "formato": "COFFREBOX_TOKEN does not look like an application credential",
+      "resposta": "the server answered something the CLI does not understand",
+      "recusada": "the server refused the credential ({status} {code})",
+      "outro_cofre": "the server sent a vault that is not the credential's",
+      "cofre": "the credential's vault did not pass the check: {erro}"
     }
   }
 }

@@ -1,18 +1,24 @@
-name: Release CLI
+name: Release
 
-# Manual only. Builds the `coffre` binaries from an existing tag and publishes them, with a
-# SHA256SUMS file and a signed build provenance attestation, in the GitHub release of that tag.
-# Linux binaries are static (musl), so they run on any distribution, Alpine included.
+# Manual only. From an existing tag, builds the release files and attaches them, with a SHA256SUMS
+# file and a signed build provenance attestation, to a DRAFT GitHub release of that tag:
+# - cli-vX.Y.Z (older releases: vX.Y.Z): the `coffre` binaries. Linux binaries are static (musl),
+#   so they run on any distribution, Alpine included.
+# - sdk-ts-vX.Y.Z: the tarball of the Node.js SDK, installable with `npm install <url of the .tgz>`.
+#   Nothing is published to the npm registry.
+# The notes come from the package CHANGELOG. The release stays a draft: the release owner checks
+# the attestations, signs SHA256SUMS with an SSH key kept off GitHub (SHA256SUMS.sig, which the
+# installer checks) and only then publishes it.
 #
-# Supply chain: every action is pinned to a full commit SHA and the Rust toolchain to a fixed
-# version; a release that already has assets is never overwritten (publish a new tag instead).
-# The release is created as a draft, filled and only then published, so it works with immutable
-# releases turned on in the repository.
+# Supply chain: every action is pinned to a full commit SHA and the Rust toolchain, Node and
+# wasm-pack to fixed versions; the jobs that run build code have read-only tokens; a release that
+# already has assets is never overwritten (publish a new tag instead). Everything is attached
+# before publishing, so it works with immutable releases turned on in the repository.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release, e.g. cli-v0.3.0 (older releases: v0.2.0)"
+        description: "Existing tag to release: cli-v0.4.0 (older CLI releases: v0.2.0) or sdk-ts-v0.1.0"
         required: true
 
 permissions:
@@ -20,12 +26,14 @@ permissions:
 
 env:
   RUST_TOOLCHAIN: "1.98.1"
+  NODE_VERSION: "22.23.5"
+  WASM_PACK_VERSION: "0.13.1"
 
 jobs:
   build:
     name: Build ${{ matrix.target }}
     # Só a partir da main: o workflow que gera os binários é o revisado, não o de outro branch.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !startsWith(inputs.tag, 'sdk-ts-')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -47,6 +55,13 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
+      # The attestation records the commit this run started from (main's head). Building the tag is
+      # only safe when it is that same commit; otherwise a moved tag would get main's provenance.
+      - name: The tag is the commit of this run
+        shell: bash
+        run: |
+          commit="$(git rev-parse HEAD)"
+          [ "$commit" = "$GITHUB_SHA" ] || { echo "refs/tags/$TAG is $commit, but this run started from $GITHUB_SHA: tag main's head and run again"; exit 1; }
       - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
         shell: bash
         run: |
@@ -84,7 +99,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish the release
+    name: Draft the CLI release
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -104,6 +119,11 @@ jobs:
               exit 1
             fi
           fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+          path: fonte
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
@@ -114,11 +134,123 @@ jobs:
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: dist/coffre-*
-      # Rascunho primeiro: com as releases imutáveis ligadas, nada se anexa depois de publicar.
-      - name: Create the release, upload and publish
+      - name: Notes from the CHANGELOG
+        run: |
+          numero="${TAG#cli-}"
+          numero="${numero#v}"
+          awk -v v="$numero" '/^## /{if(dentro)exit; dentro=($2==v); next} dentro' fonte/crates/coffrebox-cli/CHANGELOG.md > notas.md
+          [ -s notas.md ] || { echo "crates/coffrebox-cli/CHANGELOG.md has no '## $numero' section"; exit 1; }
+          cat >> notas.md <<FIM
+
+          ---
+          Install with \`curl -fsSL https://coffrebox.net/install.sh | sh\` (Windows: \`irm https://coffrebox.net/install.ps1 | iex\`): the installer checks the signature and the checksum for you.
+          By hand: \`ssh-keygen -Y verify -f allowed_signers -I releases@coffrebox.net -n coffrebox-release -s SHA256SUMS.sig < SHA256SUMS\`, then \`sha256sum -c --ignore-missing SHA256SUMS\`. Build provenance: \`gh attestation verify <file> -R $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml\`. Guide: https://coffrebox.net/docs/en/cli#install
+          FIM
+      # Rascunho: o dono confere, assina o SHA256SUMS fora do GitHub e publica (deploy/assinar-release).
+      - name: Create the draft and upload
         run: |
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" \
-              --notes "coffre CLI $TAG. Check your download against SHA256SUMS, or run: gh attestation verify <file> -R $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml. Guide: https://coffrebox.net/docs/en/cli"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes-file notas.md
           gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY"
-          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+
+  sdk-ts-build:
+    name: Build the Node.js SDK tarball
+    if: github.ref == 'refs/heads/main' && startsWith(inputs.tag, 'sdk-ts-')
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the tag
+        run: '[[ "$TAG" =~ ^sdk-ts-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must look like sdk-ts-v1.2.3"; exit 1; }'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      # The attestation records the commit this run started from (main's head). Building the tag is
+      # only safe when it is that same commit; otherwise a moved tag would get main's provenance.
+      - name: The tag is the commit of this run
+        shell: bash
+        run: |
+          commit="$(git rev-parse HEAD)"
+          [ "$commit" = "$GITHUB_SHA" ] || { echo "refs/tags/$TAG is $commit, but this run started from $GITHUB_SHA: tag main's head and run again"; exit 1; }
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }} and wasm-pack ${{ env.WASM_PACK_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+          cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build, test and pack
+        working-directory: packages/sdk-ts
+        run: |
+          versao=$(node -p "require('./package.json').version")
+          [ "sdk-ts-v$versao" = "$TAG" ] || { echo "package.json is $versao, the tag is $TAG"; exit 1; }
+          npm ci
+          npm run build:wasm
+          npm run typecheck
+          npm run build
+          npm test
+          npm pack
+          mkdir ../../dist
+          mv ./*.tgz ../../dist/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-ts
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  sdk-ts-release:
+    name: Draft the Node.js SDK release
+    needs: sdk-ts-build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Refuse to overwrite a published version
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
+            if [ "$assets" != "0" ]; then
+              echo "release $TAG already has $assets assets; publish a new tag instead"
+              exit 1
+            fi
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+          path: fonte
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sdk-ts
+          path: dist
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- *.tgz > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: dist/*.tgz
+      - name: Notes from the CHANGELOG
+        run: |
+          numero="${TAG#sdk-ts-v}"
+          awk -v v="$numero" '/^## /{if(dentro)exit; dentro=($2==v); next} dentro' fonte/packages/sdk-ts/CHANGELOG.md > notas.md
+          [ -s notas.md ] || { echo "packages/sdk-ts/CHANGELOG.md has no '## $numero' section"; exit 1; }
+          pacote=$(cd dist && ls -- *.tgz)
+          cat >> notas.md <<FIM
+
+          ---
+          Install with \`npm install https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$pacote\` (not on the npm registry).
+          Check it first: \`ssh-keygen -Y verify -f allowed_signers -I releases@coffrebox.net -n coffrebox-release -s SHA256SUMS.sig < SHA256SUMS\`, then \`sha256sum -c SHA256SUMS\`. Build provenance: \`gh attestation verify $pacote -R $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml\`. Guide: https://coffrebox.net/docs/en/node
+          FIM
+      # Rascunho, fora do "latest" (que é da CLI e que o instalador segue).
+      - name: Create the draft and upload
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false --title "$TAG" --notes-file notas.md
+          gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY"

@@ -177,6 +177,9 @@ pub fn temp_dir(prefix: &str) -> PathBuf {
     dir
 }
 
+/// Releases numa porta fechada: o `doctor` não vai ao GitHub nos testes.
+pub const RELEASES_FECHADAS: &str = "http://127.0.0.1:9/releases";
+
 /// O `coffre` com a sessão em `home/session.json`, sem chaveiro, em pt-BR, com stdin fechado e
 /// stdout/stderr capturados.
 pub fn comando(args: &[&str], home: &Path) -> tokio::process::Command {
@@ -184,6 +187,7 @@ pub fn comando(args: &[&str], home: &Path) -> tokio::process::Command {
     cmd.env_clear()
         .env("LANG", "pt_BR.UTF-8")
         .args(args)
+        .env("COFFRE_RELEASE_BASE", RELEASES_FECHADAS)
         .env("COFFREBOX_NO_KEYRING", "1")
         .env("COFFREBOX_SESSION_FILE", home.join("session.json"))
         .env("HOME", home)
