@@ -1,5 +1,57 @@
 # Histórico de mudanças
 
+## 0.5.0
+
+### `coffre import`
+
+`coffre import env|markdown|dir ORIGEM --vault COFRE` lê tudo neste computador e grava numa mutação só: ou entra
+tudo, ou nada.
+
+- Antes de gravar, a prévia mostra só nomes: os novos, os que já existem e o que fica de fora, pelo número da linha
+  ou pelo caminho e com o motivo. Nenhum valor aparece, nem em erro.
+- Nada é gravado sem confirmação (`--yes` confirma sem perguntar). Com nome que já existe, o padrão é pular;
+  `--overwrite` substitui, e a versão atual fica no histórico.
+- **`env`:** o mesmo `.env` que o cofre web importa, com as mesmas regras (os dois leitores passam pelos mesmos
+  casos de teste).
+- **`markdown`:** linhas `- Rótulo: valor`, `* Rótulo: valor` ou `Rótulo: valor`, com o título mais recente como
+  seção (`Seção/Rótulo`). Um valor entre crases perde as crases.
+- **`dir`:** cada arquivo da pasta vira um item de arquivo, com o caminho relativo como nome. Links simbólicos não
+  são seguidos, `.git/` fica de fora, e um arquivo acima de 64 KiB vai para a lista do que não entrou.
+- Até 1000 itens e cerca de 1,5 MiB por importação; acima disso, recusa com 2 antes de cifrar.
+
+### Itens de arquivo
+
+Certificados, chaves, keystores, kubeconfig e afins ficam no cofre como item de arquivo, cifrados como os outros
+itens, até 64 KiB (65.536 bytes).
+
+- `coffre set COFRE NOME --file CAMINHO` grava o arquivo como item de arquivo. Acima de 64 KiB, ou se o caminho não é
+  um arquivo comum, recusa com 2 antes de ir ao servidor.
+- `coffre get COFRE NOME --out CAMINHO` grava o conteúdo num arquivo novo, só para você (`0600`). Um caminho que já
+  existe é recusado com 2; `--force` substitui (um link no destino é trocado, não seguido). O `--out` também serve
+  para itens de texto.
+- `coffre get` de um item de arquivo manda os bytes crus para a saída só com `--reveal` e fora do terminal (a regra
+  do 77 continua). No terminal, recusa com 2 e sugere `--out`. Com `--json`, o conteúdo vai em `content_base64`.
+- `coffre ls` mostra "arquivo" e o tamanho; no `--json`, cada item tem `kind` (`secret`, `login`, `note` ou `file`) e,
+  nos arquivos, `size`.
+- `coffre run`: um item de arquivo chega ao programa como arquivo, por `--file` ou pela seção `[files]`, com os bytes
+  exatos, também com `COFFREBOX_TOKEN`. No `[env]`, ele é recusado com 2 antes de rodar o programa. Com todos os
+  itens (`--vault`, ou a credencial sem projeto), os arquivos ficam fora do ambiente e o `stderr` cita só os nomes.
+- `coffre env` deixa os itens de arquivo de fora, com o mesmo aviso. `coffre init` põe um item de arquivo escolhido
+  na seção `[files]`, e `--env` com item de arquivo é recusado com 2.
+- Um item de arquivo cujo conteúdo não confere com o tamanho gravado dá erro só quando é usado (código 1), dizendo
+  como gravar de novo.
+- `coffre set` não troca o tipo de um item que já existe (texto por arquivo ou o contrário), como o `import` e a web:
+  recusa com 2 e diz como remover antes. Assim um `cat cert.pem | coffre set` sem `--file` não apaga a marca.
+- No Windows, o arquivo do `get --out` herda as permissões da pasta (no Linux e no macOS, `0600`).
+- `coffre init` pelas perguntas recusa dar o mesmo nome de variável a dois itens (antes, o segundo substituía o
+  primeiro sem aviso).
+- Arquivo local que falta ou sem permissão (`set --file`, `get --out`, `import`) sai com 3, cuja dica manda corrigir o
+  arquivo.
+- Na forma curta `NOME=item`, um nome de item com `/` (como `certs/tls.pem`) é lido como `cofre/item`. Para esses
+  itens, escreva o cofre: `NOME=cofre/certs/tls.pem`.
+- Clientes antigos (CLI até 0.4.x, SDKs 0.1.0) veem o item de arquivo como um segredo de texto com o base64 do
+  conteúdo. O formato está em `docs/CRYPTO.md` §5.3.
+
 ## 0.4.0
 
 Do zero ao programa lendo um segredo em três comandos: `coffre login`, `coffre init` e `coffre run`. É também a

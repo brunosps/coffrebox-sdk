@@ -291,6 +291,7 @@ async fn ataque_rotacao_no_member_rm_nao_sela_vk_para_destinatarios_injetados() 
         key_version: 1,
         revision: 5,
         items: vec![(new_id(), 1, "SEGREDO", "valor")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, snap.json());
 
@@ -416,6 +417,7 @@ async fn rotacao_usa_a_chave_da_aplicacao_da_lista_assinada_e_nao_a_do_servidor(
         key_version: 1,
         revision: 4,
         items: vec![(new_id(), 1, "DATABASE_URL", "postgres://x")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, snap.json());
     // O servidor lista a aplicação que fica com a chave X25519 do atacante.

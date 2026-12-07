@@ -113,6 +113,7 @@ async fn ataque_lista_de_membros_antiga_reabilita_editor_removido() {
         key_version: 1,
         revision: 6,
         items: vec![(new_id(), 1, "PIX_CHAVE", "chave-legitima")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, atual.json());
     let r = coffre(&["get", "--reveal", &id, "PIX_CHAVE"], None, &sess, &home).await;
@@ -138,6 +139,7 @@ async fn ataque_lista_de_membros_antiga_reabilita_editor_removido() {
         key_version: 1,
         revision: 7,
         items: vec![(new_id(), 1, "PIX_CHAVE", "chave-do-removido")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, reabilitado.json());
     let r = coffre(&["get", "--reveal", &id, "PIX_CHAVE"], None, &sess, &home).await;

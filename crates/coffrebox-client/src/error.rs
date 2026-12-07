@@ -28,6 +28,14 @@ pub enum Error {
     /// Invalid or missing configuration (URL, token, options) or an I/O problem with the cache dir.
     #[error("invalid Coffrebox configuration: {0}")]
     InvalidConfig(String),
+
+    /// [`crate::Client::file`] was asked for a text secret.
+    #[error("secret '{key}' is not a file item")]
+    NotAFile { key: String },
+
+    /// A file item whose stored content does not match its declared size or is not valid base64.
+    #[error("file item '{key}' is damaged: its content does not match its declared size")]
+    InvalidFile { key: String },
 }
 
 impl Error {
@@ -40,6 +48,9 @@ impl Error {
             Self::Tampered { .. } => "COFFREBOX_TAMPERED",
             Self::StaleCache => "COFFREBOX_STALE_CACHE",
             Self::InvalidConfig(_) => "COFFREBOX_INVALID_CONFIG",
+            // File items exist only in the Rust SDK so far.
+            Self::NotAFile { .. } => "COFFREBOX_NOT_A_FILE",
+            Self::InvalidFile { .. } => "COFFREBOX_INVALID_FILE",
         }
     }
 

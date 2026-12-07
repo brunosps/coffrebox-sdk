@@ -62,7 +62,9 @@ pub(crate) fn map_err(err: CoreError) -> WasmError {
         CoreError::NotVaultOwner => "FORBIDDEN",
         CoreError::ChecksumMismatch => "CHECKSUM",
         CoreError::WeakKdfParams => "WEAK_KDF",
-        CoreError::InvalidFormat(_) => "FORMAT",
+        CoreError::InvalidFormat(_)
+        | CoreError::FileTooLarge { .. }
+        | CoreError::InvalidFileItem(_) => "FORMAT",
         CoreError::Entropy => "ENTROPY",
     };
     WasmError::msg(format!("[{tag}] {err}"))

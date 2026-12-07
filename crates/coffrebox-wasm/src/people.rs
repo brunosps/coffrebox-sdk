@@ -458,6 +458,11 @@ fn upsert_items(
         if !written.insert(item_id) {
             return Err(WasmError::msg("[FORMAT] the same item appears twice"));
         }
+        // A file item only goes in when its mark matches its content and the 64 KiB limit; the
+        // check works on a zeroized copy (`docs/CRYPTO.md` §5.3).
+        if item.payload.arquivo.is_some() {
+            item.payload.bytes_do_arquivo().map_err(map_err)?;
+        }
         let (ct, sha) = encrypt_item(
             vk,
             snapshot.vault_id,

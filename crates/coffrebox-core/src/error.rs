@@ -43,4 +43,12 @@ pub enum CoreError {
 
     #[error("only the vault owner can change the signed member list")]
     NotVaultOwner,
+
+    /// File content above the item limit. Sizes in bytes.
+    #[error("file of {size} bytes is above the {max}-byte limit for a file item")]
+    FileTooLarge { size: usize, max: usize },
+
+    /// A file item whose mark, base64 or size do not match. Affects that item only.
+    #[error("invalid file item: {0}")]
+    InvalidFileItem(&'static str),
 }

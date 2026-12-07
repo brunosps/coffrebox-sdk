@@ -4,7 +4,7 @@
 mod common;
 
 use coffrebox_core::encoding::random_uuid_v4;
-use coffrebox_core::item::{ItemPayload, decrypt_item};
+use coffrebox_core::item::{ItemPayload, MAX_FILE_BYTES, decrypt_item};
 use coffrebox_core::manifest::VaultManifest;
 use coffrebox_core::vault::VaultKey;
 use coffrebox_wasm::{MAX_ITEMS_PER_MUTATION, prepare_item_upsert, prepare_items_upsert};
@@ -175,4 +175,101 @@ fn refuses_empty_too_many_repeated_or_malformed_lists() {
         )
         .is_ok()
     );
+}
+
+/// The browser writes items from the JSON it got from the snapshot. A file item keeps its `arquivo`
+/// mark and its bytes through both write paths (RF-11.1, RF-11.5).
+#[test]
+fn file_items_keep_their_mark_when_written_by_the_browser() {
+    let c = cofre();
+    let certificado: Vec<u8> = (0..1500u32).map(|i| (i % 253) as u8).collect();
+    let arquivo = ItemPayload::new_file("certs/tls.pem", &certificado).unwrap();
+
+    let lote = serde_json::to_string(&[
+        serde_json::json!({ "id": null, "payload": arquivo }),
+        serde_json::json!({
+            "id": c.outro,
+            "payload": ItemPayload::new_secret("REDIS_URL", "redis://novo-ficticio"),
+        }),
+    ])
+    .unwrap();
+    let um = serde_json::to_string(&arquivo).unwrap();
+    assert!(um.starts_with(r#"{"arquivo":{"tamanho":1500},"#));
+
+    let saidas = [
+        prepare_items_upsert(&c.owner.session_json(), &c.snap, "", &lote).unwrap(),
+        prepare_item_upsert(
+            &c.owner.session_json(),
+            &c.snap,
+            "",
+            Some(c.existente.to_string()),
+            &um,
+        )
+        .unwrap(),
+    ];
+    for out in saidas {
+        let body: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let mut achou = false;
+        for up in body["upserts"].as_array().unwrap() {
+            let id: Uuid = serde_json::from_value(up["id"].clone()).unwrap();
+            let p = decrypt_item(
+                &c.vk,
+                c.vault_id,
+                id,
+                up["version"].as_u64().unwrap() as u32,
+                1,
+                up["ciphertext"].as_str().unwrap(),
+            )
+            .unwrap();
+            if p.nome == "certs/tls.pem" {
+                achou = true;
+                assert_eq!(p.arquivo, arquivo.arquivo);
+                assert_eq!(
+                    p.bytes_do_arquivo().unwrap().as_slice(),
+                    certificado.as_slice()
+                );
+            } else {
+                assert_eq!(p.arquivo, None);
+            }
+        }
+        assert!(achou);
+    }
+}
+
+/// The browser cannot write a file item whose mark does not match its content, nor one above the
+/// 64 KiB limit that keeps old clients working.
+#[test]
+fn refuses_file_items_that_do_not_match_or_are_too_large() {
+    let c = cofre();
+    let sessao = c.owner.session_json();
+    let com = |ajuste: &dyn Fn(&mut serde_json::Value)| {
+        let mut payload =
+            serde_json::to_value(ItemPayload::new_file("certs/tls.pem", b"abcdef").unwrap())
+                .unwrap();
+        ajuste(&mut payload);
+        let lote = serde_json::json!([{ "id": null, "payload": payload }]).to_string();
+        prepare_items_upsert(&sessao, &c.snap, "", &lote)
+    };
+
+    assert!(com(&|_| {}).is_ok());
+    let erros = [
+        com(&|p| p["arquivo"]["tamanho"] = 5.into()).unwrap_err(),
+        com(&|p| p["valor"] = "Y-JjZGVm".into()).unwrap_err(),
+        com(&|p| p["tipo"] = "login".into()).unwrap_err(),
+        com(&|p| {
+            // Valid base64 of MAX_FILE_BYTES + 3 bytes, with the matching size.
+            let maximo = vec![b'x'; MAX_FILE_BYTES];
+            let base = ItemPayload::new_file("grande.bin", &maximo).unwrap();
+            p["valor"] = format!("{}AAAA", base.valor).into();
+            p["arquivo"]["tamanho"] = (MAX_FILE_BYTES + 3).into();
+        })
+        .unwrap_err(),
+    ];
+    for erro in erros {
+        assert!(
+            erro.message().starts_with("[FORMAT] invalid file item"),
+            "{}",
+            erro.message()
+        );
+    }
 }

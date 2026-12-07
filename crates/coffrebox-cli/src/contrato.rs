@@ -194,6 +194,7 @@ impl Codigo {
             "COFFREBOX_OFFLINE" | "COFFREBOX_STALE_CACHE" => Codigo::Indisponivel,
             "COFFREBOX_TAMPERED" => Codigo::ConfiancaRecusada,
             "COFFREBOX_INVALID_CONFIG" => Codigo::Configuracao,
+            "COFFREBOX_NOT_A_FILE" => Codigo::Uso,
             _ => Codigo::Interno,
         }
     }
@@ -203,6 +204,8 @@ impl Codigo {
             CoreError::ChecksumMismatch => Codigo::Configuracao,
             CoreError::NotVaultOwner => Codigo::PermissaoNegada,
             CoreError::WeakKdfParams | CoreError::Entropy => Codigo::Interno,
+            CoreError::FileTooLarge { .. } => Codigo::Uso,
+            CoreError::InvalidFileItem(_) => Codigo::Interno,
             CoreError::InvalidFormat(_)
             | CoreError::InvalidSignature
             | CoreError::DecryptionFailed

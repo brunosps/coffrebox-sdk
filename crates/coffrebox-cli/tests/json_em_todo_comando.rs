@@ -171,6 +171,11 @@ fn caso_de(folha: &str, vault: &str, porta_fechada: &str) -> Option<Caso> {
                 );
             }),
         ),
+        // O documento de sucesso do import está em tests/importar.rs (precisa de um arquivo).
+        "import" => caso(
+            &["import", "env", "nao-existe.env", "--vault", vault, "--yes"],
+            Esperado::Erro("invalid_config"),
+        ),
         "rm" => caso(&["rm", vault, "NAO_EXISTE"], Esperado::Erro("not_found")),
         "history" => caso(
             &["history", vault, "NAO_EXISTE"],

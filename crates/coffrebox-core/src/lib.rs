@@ -294,6 +294,110 @@ mod tests {
         ));
     }
 
+    /// A vault with a text item, a file item and two broken file items (wrong size, bad base64)
+    /// opens whole: the broken ones only fail when their bytes are read (RF-11.5).
+    #[test]
+    fn snapshot_with_file_items_opens_whole() {
+        let owner_id = Uuid::from_u128(10);
+        let app_id = Uuid::from_u128(20);
+        let vault_id = Uuid::from_u128(30);
+        let owner_keys = UserKeyset::generate().unwrap();
+        let app_creds = AppCredentials::generate(app_id, owner_keys.sign_public_bytes()).unwrap();
+        let vk = VaultKey::generate().unwrap();
+        let (encrypted_meta, meta_sha) =
+            encrypt_vault_meta(&vk, vault_id, 1, &VaultMeta::new("certificados")).unwrap();
+
+        let certificado: Vec<u8> = (0..2000u32).map(|i| (i % 251) as u8).collect();
+        let mut quebrado = ItemPayload::new_file("certs/velho.pem", b"conteudo-ficticio").unwrap();
+        quebrado.arquivo = Some(crate::item::ArquivoMeta { tamanho: 3 });
+        let mut base64_ruim = ItemPayload::new_file("certs/ruim.pem", b"abcdef").unwrap();
+        base64_ruim.valor = "Y-JjZGVm".into();
+        let payloads = [
+            (
+                Uuid::from_u128(40),
+                ItemPayload::new_secret("DATABASE_URL", "postgres://ficticio"),
+            ),
+            (
+                Uuid::from_u128(41),
+                ItemPayload::new_file("certs/tls.pem", &certificado).unwrap(),
+            ),
+            (Uuid::from_u128(42), quebrado),
+            (Uuid::from_u128(43), base64_ruim),
+        ];
+        let mut items = Vec::new();
+        let mut entries = Vec::new();
+        for (id, payload) in &payloads {
+            let (ciphertext, sha256) = encrypt_item(&vk, vault_id, *id, 1, 1, payload).unwrap();
+            entries.push(ManifestItemEntry {
+                id: *id,
+                sha256: sha256.clone(),
+                version: 1,
+            });
+            items.push(EncryptedItemWire {
+                id: *id,
+                version: 1,
+                key_version: 1,
+                ciphertext,
+                sha256,
+            });
+        }
+        let manifest = VaultManifest::new(vault_id, 2, 1, owner_id, meta_sha, entries).unwrap();
+        let (manifest_json, manifest_sig) = manifest.sign(&owner_keys).unwrap();
+        let (sealed_vk, vk_sig) = seal_vault_key(
+            &vk,
+            &app_creds.enc_public_bytes(),
+            RecipientKind::App,
+            vault_id,
+            app_id,
+            1,
+            &owner_keys,
+        )
+        .unwrap();
+        let snapshot = EncryptedSnapshot {
+            v: 1,
+            vault_id,
+            owner_user_id: owner_id,
+            owner_sign_public_key: owner_keys.sign_public_envelope(),
+            encrypted_meta,
+            recipient: SnapshotRecipientEnvelope {
+                kind: RecipientKind::App,
+                id: app_id,
+                key_version: 1,
+                sealed_vk,
+                vk_sig,
+                granted_by_user_id: owner_id,
+            },
+            manifest: manifest_json,
+            manifest_sig,
+            member_roster: None,
+            member_roster_sig: None,
+            items,
+        };
+
+        let aberto = verify_and_decrypt_for_app(&snapshot, &app_creds, None).unwrap();
+        assert_eq!(aberto.items.len(), 4);
+        let item = |nome: &str| {
+            &aberto
+                .items
+                .iter()
+                .find(|i| i.payload.nome == nome)
+                .unwrap()
+                .payload
+        };
+        assert_eq!(item("DATABASE_URL").valor, "postgres://ficticio");
+        assert_eq!(item("DATABASE_URL").arquivo, None);
+        assert_eq!(
+            item("certs/tls.pem").bytes_do_arquivo().unwrap().as_slice(),
+            certificado.as_slice()
+        );
+        for quebrado in ["certs/velho.pem", "certs/ruim.pem"] {
+            assert!(matches!(
+                item(quebrado).bytes_do_arquivo().unwrap_err(),
+                CoreError::InvalidFileItem(_)
+            ));
+        }
+    }
+
     #[test]
     fn member_roster_lets_editor_write_and_blocks_viewer() {
         let owner_id = Uuid::from_u128(1);

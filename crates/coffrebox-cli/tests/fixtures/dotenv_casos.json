@@ -1,0 +1,890 @@
+{
+  "descricao": "Casos comuns do leitor de .env: o teste Rust (coffre import env) e o teste da web (lerDotenv) leem este arquivo e precisam dar o mesmo resultado. Gerado a partir do leitor da web; dados fictícios.",
+  "casos": [
+    {
+      "titulo": "linhas simples, export, comentários e espaços",
+      "texto": "# comentário\n\nDATABASE_URL=postgres://app_ficticio:senha_ficticia@db:5432/x\n  export   JWT_SECRET = abc123  \nCOR=azul # comentário no fim\nHASH=abc#def\nURL=https://exemplo.com/#ancora\n",
+      "linhas": 7,
+      "variaveis": [
+        [
+          "DATABASE_URL",
+          "postgres://app_ficticio:senha_ficticia@db:5432/x",
+          3
+        ],
+        [
+          "JWT_SECRET",
+          "abc123",
+          4
+        ],
+        [
+          "COR",
+          "azul",
+          5
+        ],
+        [
+          "HASH",
+          "abc#def",
+          6
+        ],
+        [
+          "URL",
+          "https://exemplo.com/#ancora",
+          7
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "aspas simples literais, duplas com escapes e várias linhas",
+      "texto": "SIMPLES='a\\nb # não é comentário'\nDUPLAS=\"linha1\\nlinha2\\t\\\"fim\\\" \\\\ \\$HOME\"\nCHAVE=\"-----BEGIN KEY-----\nAAAA\n-----END KEY-----\" # comentário\nVARIAS='um\ndois'\nDEPOIS=ok",
+      "linhas": 8,
+      "variaveis": [
+        [
+          "SIMPLES",
+          "a\\nb # não é comentário",
+          1
+        ],
+        [
+          "DUPLAS",
+          "linha1\nlinha2\t\"fim\" \\ \\$HOME",
+          2
+        ],
+        [
+          "CHAVE",
+          "-----BEGIN KEY-----\nAAAA\n-----END KEY-----",
+          3
+        ],
+        [
+          "VARIAS",
+          "um\ndois",
+          6
+        ],
+        [
+          "DEPOIS",
+          "ok",
+          8
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "linhas que não valem, com o motivo",
+      "texto": "2FA_SECRET=x\nCOM-HIFEN=x\nVAZIA=\nSO_NOME\nABERTA=\"sem fechar\nDEPOIS_DA_ABERTA=ok\nLIXO=\"valor\" sobrando\n=sem nome\nsegredo-colado-sem-igual-nenhum com espaço",
+      "linhas": 9,
+      "variaveis": [
+        [
+          "DEPOIS_DA_ABERTA",
+          "ok",
+          6
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          "2FA_SECRET",
+          "nome"
+        ],
+        [
+          2,
+          "COM-HIFEN",
+          "nome"
+        ],
+        [
+          3,
+          "VAZIA",
+          "sem_valor"
+        ],
+        [
+          4,
+          null,
+          "sem_igual"
+        ],
+        [
+          5,
+          "ABERTA",
+          "aspas"
+        ],
+        [
+          7,
+          "LIXO",
+          "depois_das_aspas"
+        ],
+        [
+          8,
+          null,
+          "nome"
+        ],
+        [
+          9,
+          null,
+          "sem_igual"
+        ]
+      ]
+    },
+    {
+      "titulo": "nome repetido: vale a última linha",
+      "texto": "A=1\nB=2\nA=3\n",
+      "linhas": 3,
+      "variaveis": [
+        [
+          "B",
+          "2",
+          2
+        ],
+        [
+          "A",
+          "3",
+          3
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          "A",
+          "repetido:3"
+        ]
+      ]
+    },
+    {
+      "titulo": "vale a última mesmo sem valor",
+      "texto": "A=1\nA=",
+      "linhas": 2,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          "A",
+          "repetido:2"
+        ],
+        [
+          2,
+          "A",
+          "sem_valor"
+        ]
+      ]
+    },
+    {
+      "titulo": "comentário logo depois do =",
+      "texto": "API_KEY= # preencha\nOUTRA=  #x\n",
+      "linhas": 2,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          "API_KEY",
+          "sem_valor"
+        ],
+        [
+          2,
+          "OUTRA",
+          "sem_valor"
+        ]
+      ]
+    },
+    {
+      "titulo": "aspas sem fechar e a próxima linha",
+      "texto": "A=1\nA=\nB=\"sem fechar\nB2=ok",
+      "linhas": 4,
+      "variaveis": [
+        [
+          "B2",
+          "ok",
+          4
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          "A",
+          "repetido:2"
+        ],
+        [
+          2,
+          "A",
+          "sem_valor"
+        ],
+        [
+          3,
+          "B",
+          "aspas"
+        ]
+      ]
+    },
+    {
+      "titulo": "sobras de chave em base64 coladas sem aspas",
+      "texto": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\ndGVzdGUxMjM0NTY3ODkw==\neUhSa2JlbnVUVExwYQ=\nq83KdLm2vXpR7sTw9yZaBcDeFgHiJkLmNoPqRsTuVwX=\nJBSWY3DPEHPK3PXP===\ndGVzdA==\n",
+      "linhas": 6,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          null,
+          "sem_igual"
+        ],
+        [
+          2,
+          null,
+          "fragmento"
+        ],
+        [
+          3,
+          null,
+          "fragmento"
+        ],
+        [
+          4,
+          null,
+          "fragmento"
+        ],
+        [
+          5,
+          null,
+          "fragmento"
+        ],
+        [
+          6,
+          null,
+          "fragmento"
+        ]
+      ]
+    },
+    {
+      "titulo": "apiKey= é variável sem valor",
+      "texto": "apiKey=1\napiKey=",
+      "linhas": 2,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          "apiKey",
+          "repetido:2"
+        ],
+        [
+          2,
+          "apiKey",
+          "sem_valor"
+        ]
+      ]
+    },
+    {
+      "titulo": "pedaço de chave que repete um nome",
+      "texto": "dGVzdGUxMjM0NTY3ODkw=1\ndGVzdGUxMjM0NTY3ODkw=",
+      "linhas": 2,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          null,
+          "repetido:2"
+        ],
+        [
+          2,
+          null,
+          "fragmento"
+        ]
+      ]
+    },
+    {
+      "titulo": "# só com espaço antes; = sozinho é valor",
+      "texto": "COR=#ff0000\nSENHA=#Abc1 # comentário\nSEP==\nQ=\"=\"\nIGUAIS====\n",
+      "linhas": 5,
+      "variaveis": [
+        [
+          "COR",
+          "#ff0000",
+          1
+        ],
+        [
+          "SENHA",
+          "#Abc1",
+          2
+        ],
+        [
+          "SEP",
+          "=",
+          3
+        ],
+        [
+          "Q",
+          "=",
+          4
+        ],
+        [
+          "IGUAIS",
+          "===",
+          5
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "tabulação antes do #",
+      "texto": "A= # nada\nB=\t#nada",
+      "linhas": 2,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          "A",
+          "sem_valor"
+        ],
+        [
+          2,
+          "B",
+          "sem_valor"
+        ]
+      ]
+    },
+    {
+      "titulo": "nome comprido demais para a lista",
+      "texto": "NOME_NOME_NOME_NOME_NOME_NOME_NOME_NOME_NOME_NOME_X=",
+      "linhas": 1,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          null,
+          "sem_valor"
+        ]
+      ]
+    },
+    {
+      "titulo": "nome com mais de 128 caracteres",
+      "texto": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN=valor_ficticio\nOK=1",
+      "linhas": 2,
+      "variaveis": [
+        [
+          "OK",
+          "1",
+          2
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          null,
+          "nome"
+        ]
+      ]
+    },
+    {
+      "titulo": "o que não tem forma de nome não aparece",
+      "texto": "ghp_tokenSoltoColadoSemIgual\npostgres://app:senha@db/x=1\n2FA_SECRET=x\nCOM-HIFEN=y\n",
+      "linhas": 4,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          null,
+          "sem_igual"
+        ],
+        [
+          2,
+          null,
+          "nome"
+        ],
+        [
+          3,
+          "2FA_SECRET",
+          "nome"
+        ],
+        [
+          4,
+          "COM-HIFEN",
+          "nome"
+        ]
+      ]
+    },
+    {
+      "titulo": "BOM e CRLF",
+      "texto": "﻿A=1\r\nB=\"x\r\ny\"\r\nC=3\r\n",
+      "linhas": 4,
+      "variaveis": [
+        [
+          "A",
+          "1",
+          1
+        ],
+        [
+          "B",
+          "x\ny",
+          2
+        ],
+        [
+          "C",
+          "3",
+          4
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "só CR",
+      "texto": "A=1\rB=2\r",
+      "linhas": 2,
+      "variaveis": [
+        [
+          "A",
+          "1",
+          1
+        ],
+        [
+          "B",
+          "2",
+          2
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "aspas que fecham bem depois, com sobra",
+      "texto": "A=\"x\nB=1\nC=2\n\" sobra\nD=4",
+      "linhas": 5,
+      "variaveis": [
+        [
+          "B",
+          "1",
+          2
+        ],
+        [
+          "C",
+          "2",
+          3
+        ],
+        [
+          "D",
+          "4",
+          5
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          "A",
+          "aspas"
+        ],
+        [
+          4,
+          null,
+          "sem_igual"
+        ]
+      ]
+    },
+    {
+      "titulo": "aspas duplas com \\ no fim da linha",
+      "texto": "A=\"um\\\ndois\"\nB=ok",
+      "linhas": 3,
+      "variaveis": [
+        [
+          "A",
+          "um\\\ndois",
+          1
+        ],
+        [
+          "B",
+          "ok",
+          3
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "escapes desconhecidos ficam como estão",
+      "texto": "A=\"\\a\\b\\$\\'\\\\n\"\nB='\\n'",
+      "linhas": 2,
+      "variaveis": [
+        [
+          "A",
+          "\\a\\b\\$\\'\\n",
+          1
+        ],
+        [
+          "B",
+          "\\n",
+          2
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "valor com espaço Unicode e ideográfico",
+      "texto": "A= valor \nB=x　#y\nC= z",
+      "linhas": 3,
+      "variaveis": [
+        [
+          "A",
+          "valor",
+          1
+        ],
+        [
+          "B",
+          "x",
+          2
+        ],
+        [
+          "C",
+          "z",
+          3
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "export sem espaço não é export",
+      "texto": "exportA=1\nexport B=2\nexport\tC=3",
+      "linhas": 3,
+      "variaveis": [
+        [
+          "exportA",
+          "1",
+          1
+        ],
+        [
+          "B",
+          "2",
+          2
+        ],
+        [
+          "C",
+          "3",
+          3
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "comentário depois das aspas fechadas",
+      "texto": "A=\"x\" # ok\nB='y'#cola\nC=\"z\"  ",
+      "linhas": 3,
+      "variaveis": [
+        [
+          "A",
+          "x",
+          1
+        ],
+        [
+          "B",
+          "y",
+          2
+        ],
+        [
+          "C",
+          "z",
+          3
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "aspas abertas de novo depois de uma sem fecho",
+      "texto": "A=\"x\nB=\"y\nC='z'\nD='w\nE=1",
+      "linhas": 5,
+      "variaveis": [
+        [
+          "C",
+          "z",
+          3
+        ],
+        [
+          "E",
+          "1",
+          5
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          "A",
+          "aspas"
+        ],
+        [
+          2,
+          "B",
+          "aspas"
+        ],
+        [
+          4,
+          "D",
+          "aspas"
+        ]
+      ]
+    },
+    {
+      "titulo": "linha vazia e só espaços",
+      "texto": "\n   \n\t\nA=1\n",
+      "linhas": 4,
+      "variaveis": [
+        [
+          "A",
+          "1",
+          4
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "nomes válidos de borda",
+      "texto": "_=1\n_A1=2\na=3\nA_=4\n1A=5",
+      "linhas": 5,
+      "variaveis": [
+        [
+          "_",
+          "1",
+          1
+        ],
+        [
+          "_A1",
+          "2",
+          2
+        ],
+        [
+          "a",
+          "3",
+          3
+        ],
+        [
+          "A_",
+          "4",
+          4
+        ]
+      ],
+      "ignoradas": [
+        [
+          5,
+          "1A",
+          "nome"
+        ]
+      ]
+    },
+    {
+      "titulo": "fragmento curto com maiúscula e minúscula",
+      "texto": "abcDEF=\nabcdef=\nABCDEF=\nabcD1=x",
+      "linhas": 4,
+      "variaveis": [
+        [
+          "abcD1",
+          "x",
+          4
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          "abcDEF",
+          "sem_valor"
+        ],
+        [
+          2,
+          "abcdef",
+          "sem_valor"
+        ],
+        [
+          3,
+          "ABCDEF",
+          "sem_valor"
+        ]
+      ]
+    },
+    {
+      "titulo": "várias ocorrências do mesmo nome com motivos",
+      "texto": "X=\"aberta\nX=1\nX=\nX=2",
+      "linhas": 4,
+      "variaveis": [
+        [
+          "X",
+          "2",
+          4
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          "X",
+          "repetido:4"
+        ],
+        [
+          2,
+          "X",
+          "repetido:4"
+        ],
+        [
+          3,
+          "X",
+          "repetido:4"
+        ]
+      ]
+    },
+    {
+      "titulo": "espaços Unicode no meio e nas pontas",
+      "texto": "A= x #c\nB=y#c\nC=﻿z﻿\nD =1\n E=2",
+      "linhas": 5,
+      "variaveis": [
+        [
+          "A",
+          "x",
+          1
+        ],
+        [
+          "B",
+          "y#c",
+          2
+        ],
+        [
+          "C",
+          "z",
+          3
+        ],
+        [
+          "D",
+          "1",
+          4
+        ],
+        [
+          "E",
+          "2",
+          5
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "export com tabulação e com vários espaços",
+      "texto": "export\tA=1\nexport  \t B=2\nexport=3",
+      "linhas": 3,
+      "variaveis": [
+        [
+          "A",
+          "1",
+          1
+        ],
+        [
+          "B",
+          "2",
+          2
+        ],
+        [
+          "export",
+          "3",
+          3
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "só CR com aspas em várias linhas",
+      "texto": "A=\"um\rdois\"\rB=2\r",
+      "linhas": 3,
+      "variaveis": [
+        [
+          "A",
+          "um\ndois",
+          1
+        ],
+        [
+          "B",
+          "2",
+          3
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "barra antes de caractere fora do BMP",
+      "texto": "A=\"x\\😀y\"\nB=\"\\😀\"\"",
+      "linhas": 2,
+      "variaveis": [
+        [
+          "A",
+          "x\\😀y",
+          1
+        ]
+      ],
+      "ignoradas": [
+        [
+          2,
+          "B",
+          "depois_das_aspas"
+        ]
+      ]
+    },
+    {
+      "titulo": "fragmento com caractere fora do BMP no nome",
+      "texto": "😀😀😀abcDEF=\nabc😀DEF=x",
+      "linhas": 2,
+      "variaveis": [],
+      "ignoradas": [
+        [
+          1,
+          null,
+          "nome"
+        ],
+        [
+          2,
+          null,
+          "nome"
+        ]
+      ]
+    },
+    {
+      "titulo": "nome com acento",
+      "texto": "ÇÃO=1\nNOME_OK=2",
+      "linhas": 2,
+      "variaveis": [
+        [
+          "NOME_OK",
+          "2",
+          2
+        ]
+      ],
+      "ignoradas": [
+        [
+          1,
+          null,
+          "nome"
+        ]
+      ]
+    },
+    {
+      "titulo": "CRLF misturado com LF e CR",
+      "texto": "A=1\r\nB=2\nC=3\rD=4",
+      "linhas": 4,
+      "variaveis": [
+        [
+          "A",
+          "1",
+          1
+        ],
+        [
+          "B",
+          "2",
+          2
+        ],
+        [
+          "C",
+          "3",
+          3
+        ],
+        [
+          "D",
+          "4",
+          4
+        ]
+      ],
+      "ignoradas": []
+    },
+    {
+      "titulo": "vazio",
+      "texto": "",
+      "linhas": 1,
+      "variaveis": [],
+      "ignoradas": []
+    },
+    {
+      "titulo": "só comentários",
+      "texto": "# um\n# dois\n",
+      "linhas": 2,
+      "variaveis": [],
+      "ignoradas": []
+    }
+  ]
+}

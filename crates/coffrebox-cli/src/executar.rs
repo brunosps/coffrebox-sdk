@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::contrato::{Codigo, falha};
 use crate::i18n::texto as t;
 use crate::projeto::{self, Referencia};
+use crate::{Conteudo, ItensDoCofre};
 
 /// Variáveis da própria CLI que o programa não recebe, salvo item mapeado com o mesmo nome.
 const INTERNAS: [&str; 4] = [
@@ -49,7 +50,7 @@ struct Mapa {
 #[derive(Default)]
 struct Entrega {
     env: BTreeMap<String, Zeroizing<String>>,
-    arquivos: BTreeMap<String, Zeroizing<String>>,
+    arquivos: BTreeMap<String, Zeroizing<Vec<u8>>>,
 }
 
 pub async fn cmd_run(
@@ -99,8 +100,8 @@ pub async fn cmd_run(
             entrega
                 .env
                 .values()
-                .chain(entrega.arquivos.values())
-                .map(|v| v.as_bytes()),
+                .map(|v| v.as_bytes())
+                .chain(entrega.arquivos.values().map(|v| v.as_slice())),
         )?
         .map(Arc::new)
     } else {
@@ -173,24 +174,30 @@ fn montar_mapa(vault: Option<&str>, files: &[String], token: bool) -> Result<Map
     Ok(mapa)
 }
 
-/// Itens do cofre por nome, valores por referência e as referências que não existem.
-type Busca = (
-    BTreeMap<String, Zeroizing<String>>,
-    BTreeMap<Referencia, Zeroizing<String>>,
-    Vec<String>,
-);
+/// Itens do cofre, conteúdo por referência e as referências que não existem.
+type Busca = (ItensDoCofre, BTreeMap<Referencia, Conteudo>, Vec<String>);
 
-/// Com credencial, o SDK abre o cofre dela; as referências valem pelo nome do item.
-async fn pela_credencial(http: &reqwest::Client, pedidas: Vec<&Referencia>) -> Result<Busca> {
-    let todos = crate::load_secrets_for_exec(http, None).await?;
+/// Com credencial, o SDK abre o cofre dela; as referências valem pelo nome do item. Os bytes de um
+/// item de arquivo só são buscados quando ele vai para um arquivo (`com_bytes`).
+async fn pela_credencial(
+    pedidas: Vec<&Referencia>,
+    com_bytes: &BTreeMap<String, Referencia>,
+) -> Result<Busca> {
+    let (client, todos) = crate::itens_pela_credencial().await?;
     let mut valores = BTreeMap::new();
     let mut faltando = Vec::new();
     for r in pedidas {
-        match todos.get(&r.item) {
-            Some(v) => {
-                valores.insert(r.clone(), v.clone());
-            }
-            None => faltando.push(r.item.clone()),
+        if todos.arquivos.contains(&r.item) {
+            let conteudo = if com_bytes.values().any(|a| a == r) {
+                crate::arquivo_pela_credencial(&client, &r.item).await?
+            } else {
+                Conteudo::ArquivoNaoBuscado
+            };
+            valores.insert(r.clone(), conteudo);
+        } else if let Some(v) = todos.textos.get(&r.item) {
+            valores.insert(r.clone(), Conteudo::Texto(v.clone()));
+        } else {
+            faltando.push(r.item.clone());
         }
     }
     Ok((todos, valores, faltando))
@@ -206,7 +213,10 @@ async fn pela_sessao(
     let todos = if todos {
         crate::load_secrets_for_exec(http, vault).await?
     } else {
-        BTreeMap::new()
+        ItensDoCofre {
+            textos: BTreeMap::new(),
+            arquivos: Vec::new(),
+        }
     };
     if pedidas.is_empty() {
         return Ok((todos, BTreeMap::new(), Vec::new()));
@@ -232,7 +242,7 @@ async fn buscar(
     };
     let pedidas: Vec<&Referencia> = env_pedido.values().chain(mapa.arquivos.values()).collect();
     let (todos, valores, mut faltando) = if token {
-        pela_credencial(http, pedidas).await?
+        pela_credencial(pedidas, &mapa.arquivos).await?
     } else {
         pela_sessao(http, vault, mapa.todos, pedidas).await?
     };
@@ -245,20 +255,44 @@ async fn buscar(
         ));
     }
     // Duas variáveis podem apontar para o mesmo item: o valor é copiado, não retirado.
-    let valor_de = |mapa: &BTreeMap<String, Referencia>| {
-        mapa.iter()
-            .filter_map(|(nome, r)| valores.get(r).map(|v| (nome.clone(), v.clone())))
-            .collect::<BTreeMap<_, _>>()
-    };
-    let env = if mapa.todos {
-        todos
-    } else {
-        valor_de(&env_pedido)
-    };
-    Ok(Entrega {
-        env,
-        arquivos: valor_de(&mapa.arquivos),
-    })
+    let mut env = BTreeMap::new();
+    let mut arquivo_no_env = Vec::new();
+    for (nome, r) in &env_pedido {
+        match valores.get(r) {
+            Some(Conteudo::Texto(v)) => {
+                env.insert(nome.clone(), v.clone());
+            }
+            Some(_) => arquivo_no_env.push(format!("{nome} ({r})")),
+            None => {}
+        }
+    }
+    // Um item de arquivo não cabe numa variável: é erro antes de rodar o programa.
+    if !arquivo_no_env.is_empty() {
+        return Err(falha(
+            Codigo::Uso,
+            tr!("execucao.arquivo_no_env", nomes = arquivo_no_env.join(", ")),
+        ));
+    }
+    if mapa.todos {
+        // O aviso não cita o que já chega por `--file`/`[files]`.
+        let fora: Vec<&str> = todos
+            .arquivos
+            .iter()
+            .filter(|n| !mapa.arquivos.values().any(|r| &r.item == *n))
+            .map(String::as_str)
+            .collect();
+        if !fora.is_empty() {
+            eprintln!("{}", tr!("execucao.arquivos_fora", nomes = fora.join(", ")));
+        }
+        env = todos.textos;
+    }
+    let mut arquivos = BTreeMap::new();
+    for (nome, r) in &mapa.arquivos {
+        if let Some(conteudo) = valores.get(r) {
+            arquivos.insert(nome.clone(), conteudo.bytes()?);
+        }
+    }
+    Ok(Entrega { env, arquivos })
 }
 
 /// Sem arquivo e sem máscara: o programa toma o lugar da CLI no mesmo processo (Unix), recebe os
@@ -574,7 +608,7 @@ mod arquivos {
     }
 
     impl Pasta {
-        pub fn nova(base: &Path, arquivos: &BTreeMap<String, Zeroizing<String>>) -> Result<Self> {
+        pub fn nova(base: &Path, arquivos: &BTreeMap<String, Zeroizing<Vec<u8>>>) -> Result<Self> {
             let sufixo = coffrebox_core::encoding::random_uuid_v4()?.simple();
             let nome = format!("{}-{sufixo}", std::process::id());
             let caminho = base.join(format!("{MONTANDO}{nome}"));
@@ -613,7 +647,7 @@ mod arquivos {
             for (variavel, valor) in arquivos {
                 let destino = pasta.caminho.join(variavel);
                 novo(&destino)
-                    .and_then(|mut f| f.write_all(valor.as_bytes()))
+                    .and_then(|mut f| f.write_all(valor))
                     .map_err(|e| nao_preparou(&pasta.caminho, &e))?;
                 pasta.arquivos.push((variavel.clone(), destino));
             }
@@ -655,7 +689,7 @@ mod arquivos {
     pub struct Pasta;
 
     impl Pasta {
-        pub fn nova(_: &Path, _: &BTreeMap<String, Zeroizing<String>>) -> Result<Self> {
+        pub fn nova(_: &Path, _: &BTreeMap<String, Zeroizing<Vec<u8>>>) -> Result<Self> {
             Err(falha(Codigo::Configuracao, t("execucao.sem_runtime")))
         }
 

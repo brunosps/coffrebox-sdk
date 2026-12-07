@@ -20,7 +20,7 @@ secrets but can never read them.
 
 ```toml
 [dependencies]
-coffrebox = "0.1"
+coffrebox = "0.2"
 ```
 
 Minimum Rust version: 1.89.

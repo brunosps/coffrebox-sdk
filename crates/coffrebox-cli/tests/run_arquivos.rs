@@ -335,3 +335,91 @@ async fn variavel_perigosa_no_projeto_roda_com_aviso() {
     assert!(stderr.contains("NODE_OPTIONS"), "{stderr}");
     assert!(!stderr.contains(SEGREDO));
 }
+
+/// Cofre da dona com o item de texto `SEGREDO` e o item de arquivo `certs/tls.pem` (RF-11.2).
+async fn cofre_com_arquivo(prefixo: &str, conteudo: &[u8]) -> (FakeServer, PathBuf, String) {
+    let srv = FakeServer::start().await;
+    let dona = Persona::new("dona@ficticio.local");
+    let home = temp_dir(prefixo);
+    write_session(&home.join("session.json"), &srv.url, &dona);
+    let vault_id = new_id();
+    let vk = coffrebox_core::vault::VaultKey::generate().unwrap();
+    let snapshot = SnapSpec {
+        revision: 1,
+        items: vec![(new_id(), 1, "SEGREDO", SEGREDO)],
+        arquivos: vec![(new_id(), 1, "certs/tls.pem", conteudo)],
+        ..SnapSpec::da_dona(vault_id, &dona, &vk)
+    }
+    .json();
+    srv.route("GET", &snapshot_path(vault_id), 200, snapshot);
+    (srv, home, vault_id.to_string())
+}
+
+/// Bytes fictícios com NUL e acima de 0x7f, que um item de texto não guardaria.
+fn binario_ficticio() -> Vec<u8> {
+    (0..4096u32).map(|i| (i * 7 + 3) as u8).collect()
+}
+
+#[tokio::test]
+async fn item_de_arquivo_chega_ao_programa_com_os_bytes_exatos() {
+    let conteudo = binario_ficticio();
+    let (_srv, home, vault) = cofre_com_arquivo("run-binario", &conteudo).await;
+    std::fs::write(home.join("esperado.bin"), &conteudo).unwrap();
+    let rt = runtime(&home, 0o700);
+    let out = run(
+        &[
+            "--file",
+            &format!("CERT={vault}/certs/tls.pem"),
+            "--",
+            "sh",
+            "-c",
+            r#"cmp "$CERT" esperado.bin && echo igual"#,
+        ],
+        &home,
+        Some(&rt),
+    )
+    .output()
+    .await
+    .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "igual\n");
+}
+
+#[tokio::test]
+async fn item_de_arquivo_no_env_do_projeto_e_recusado_sem_rodar() {
+    let (_srv, home, vault) = cofre_com_arquivo("run-binario-env", &binario_ficticio()).await;
+    std::fs::create_dir_all(home.join(".git")).unwrap();
+    std::fs::write(
+        home.join(".coffrebox.toml"),
+        format!("version = 1\n\n[env]\nCERT = \"{vault}/certs/tls.pem\"\n"),
+    )
+    .unwrap();
+    let out = run(&["--", "sh", "-c", "echo rodou"], &home, None)
+        .output()
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(out.stdout.is_empty(), "o programa rodou");
+    assert!(
+        stderr.contains("CERT") && stderr.contains("[files]"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn com_todos_os_itens_o_arquivo_fica_fora_do_ambiente_com_aviso() {
+    let conteudo = binario_ficticio();
+    let (_srv, home, vault) = cofre_com_arquivo("run-binario-todos", &conteudo).await;
+    let out = run(&["--vault", &vault, "--", "sh", "-c", "env"], &home, None)
+        .output()
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stdout.contains(&format!("SEGREDO={SEGREDO}")), "{stdout}");
+    assert!(!stdout.contains("certs/tls.pem"), "{stdout}");
+    assert!(stderr.contains("certs/tls.pem"), "{stderr}");
+}

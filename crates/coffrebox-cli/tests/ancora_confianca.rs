@@ -45,6 +45,7 @@ async fn ataque_vault_proprio_assinado_pelo_atacante_e_recusado_no_get() {
             "DATABASE_URL",
             "postgres://forjado-pelo-atacante",
         )],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, forjado.json());
 
@@ -89,6 +90,7 @@ async fn ataque_vault_proprio_forjado_nao_recebe_segredo_no_set() {
         key_version: 1,
         revision: 3,
         items: vec![],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, forjado.json());
     let mutations = format!("/api/v1/vaults/{vault_id}/mutations");
@@ -147,6 +149,7 @@ async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_
         key_version: 1,
         revision: 4,
         items: vec![(new_id(), 1, "API_KEY", "valor-legitimo")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, legitimo.json());
 
@@ -183,6 +186,7 @@ async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_
         key_version: 1,
         revision: 5,
         items: vec![(new_id(), 1, "API_KEY", "valor-do-atacante")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, forjado.json());
 
@@ -217,6 +221,7 @@ async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_
         key_version: 1,
         revision: 5,
         items: vec![(new_id(), 1, "API_KEY", "valor-do-atacante")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, outro_dono.json());
     let troca_dono = coffre(
@@ -260,6 +265,7 @@ async fn ataque_app_create_nao_grava_chave_do_atacante_como_ancora_do_token() {
         key_version: 1,
         revision: 3,
         items: vec![],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, forjado.json());
     let apps = format!("/api/v1/vaults/{vault_id}/apps");
@@ -368,6 +374,7 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
         key_version: 1,
         revision: 2,
         items: vec![(new_id(), 1, "TOKEN", "antes")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, antes.json());
     let id = vault_id.to_string();
@@ -394,6 +401,7 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
         key_version: 1,
         revision: 3,
         items: vec![(new_id(), 1, "TOKEN", "depois")],
+        arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, depois.json());
 

@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use coffrebox_core::app_token::AppCredentials;
+use coffrebox_core::item::{ArquivoMeta, ItemKind, ItemPayload};
 use coffrebox_core::snapshot::{DecryptedSnapshot, EncryptedSnapshot, verify_and_decrypt_for_app};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock, broadcast};
 use uuid::Uuid;
@@ -40,6 +41,9 @@ struct MemoryState {
     highest_revision: Option<u64>,
     key_version: Option<u32>,
     secrets: BTreeMap<String, SecretString>,
+    /// Mark and kind of each file item; its value in `secrets` is the standard base64 of the
+    /// content.
+    files: BTreeMap<String, (ArquivoMeta, ItemKind)>,
     expires_at: Instant,
     cached_snapshot: Option<EncryptedSnapshot>,
 }
@@ -171,6 +175,7 @@ impl Client {
                     highest_revision: boot_highest_rev,
                     key_version: None,
                     secrets: BTreeMap::new(),
+                    files: BTreeMap::new(),
                     expires_at: Instant::now(),
                     cached_snapshot: boot_cached_snap,
                 }),
@@ -205,11 +210,41 @@ impl Client {
         Ok(guard.secrets.get(name).cloned())
     }
 
-    /// Returns every secret of the vault.
+    /// Returns every secret of the vault. A file item comes as the standard base64 of its content,
+    /// as in SDK 0.1; [`Client::file`] gives its bytes.
     pub async fn all(&self) -> Result<BTreeMap<String, SecretString>, Error> {
         self.ensure_fresh().await?;
         let guard = self.inner.state.read().await;
         Ok(guard.secrets.clone())
+    }
+
+    /// Names of the file items (certificates, keys, keystores saved with `coffre set --file`).
+    pub async fn file_names(&self) -> Result<BTreeSet<String>, Error> {
+        self.ensure_fresh().await?;
+        let guard = self.inner.state.read().await;
+        Ok(guard.files.keys().cloned().collect())
+    }
+
+    /// Returns the bytes of a file item. Fails with [`Error::NotFound`] when there is no item with
+    /// this name, [`Error::NotAFile`] for a text secret, and [`Error::InvalidFile`] when the stored
+    /// content does not match its declared size.
+    pub async fn file(&self, name: &str) -> Result<SecretSlice<u8>, Error> {
+        self.ensure_fresh().await?;
+        let guard = self.inner.state.read().await;
+        let valor = guard.secrets.get(name).ok_or_else(|| Error::NotFound {
+            key: name.to_string(),
+        })?;
+        let (meta, tipo) = *guard.files.get(name).ok_or_else(|| Error::NotAFile {
+            key: name.to_string(),
+        })?;
+        let mut item = ItemPayload::new_secret(name, valor.expose_secret());
+        item.arquivo = Some(meta);
+        item.tipo = tipo;
+        let bytes = item.bytes_do_arquivo().map_err(|_| Error::InvalidFile {
+            key: name.to_string(),
+        })?;
+        // An exact-size copy: boxing it does not reallocate, and `bytes` is zeroized on drop.
+        Ok(SecretSlice::from(bytes.to_vec()))
     }
 
     /// One-off copy of the current secrets into the process environment (`override = false`).
@@ -276,6 +311,7 @@ impl Client {
                 wipe_app_cache(&self.inner.app_cache_dir);
                 let mut st = self.inner.state.write().await;
                 st.secrets.clear();
+                st.files.clear();
                 st.cached_snapshot = None;
                 *self.inner.session.lock().await = None;
                 Err(Error::Revoked)
@@ -289,7 +325,11 @@ impl Client {
     pub async fn close(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
         self.stop_watch();
-        self.inner.state.write().await.secrets.clear();
+        {
+            let mut st = self.inner.state.write().await;
+            st.secrets.clear();
+            st.files.clear();
+        }
         *self.inner.session.lock().await = None;
     }
 
@@ -509,13 +549,7 @@ impl Client {
     }
 
     async fn apply_decrypted(&self, raw_snap: EncryptedSnapshot, dec: DecryptedSnapshot) {
-        let mut next_map = BTreeMap::new();
-        for item in dec.items {
-            next_map.insert(
-                item.payload.nome.clone(),
-                SecretString::from(item.payload.valor.clone()),
-            );
-        }
+        let (next_map, next_files) = secrets_and_files(dec.items);
 
         let changed: Vec<String> = {
             let mut st = self.inner.state.write().await;
@@ -541,6 +575,7 @@ impl Client {
             st.highest_revision = Some(dec.revision);
             st.key_version = Some(dec.key_version);
             st.secrets = next_map;
+            st.files = next_files;
             st.expires_at = Instant::now() + self.inner.ttl;
             st.cached_snapshot = Some(raw_snap);
             changed.into_iter().collect()
@@ -556,6 +591,27 @@ impl Client {
             }
         }
     }
+}
+
+/// Secrets by name, and the mark and kind of the file items among them.
+fn secrets_and_files(
+    items: Vec<coffrebox_core::snapshot::DecryptedItem>,
+) -> (
+    BTreeMap<String, SecretString>,
+    BTreeMap<String, (ArquivoMeta, ItemKind)>,
+) {
+    let mut secrets = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    for item in items {
+        if let Some(meta) = item.payload.arquivo {
+            files.insert(item.payload.nome.clone(), (meta, item.payload.tipo));
+        }
+        secrets.insert(
+            item.payload.nome.clone(),
+            SecretString::from(item.payload.valor.clone()),
+        );
+    }
+    (secrets, files)
 }
 
 fn set_env_vars(secrets: &BTreeMap<String, SecretString>, override_existing: bool) {

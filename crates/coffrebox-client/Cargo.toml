@@ -1,6 +1,6 @@
 [package]
 name = "coffrebox"
-version.workspace = true
+version = "0.2.0"
 edition.workspace = true
 rust-version = "1.89"
 authors = ["Bruno Santos"]
@@ -14,7 +14,7 @@ keywords = ["secrets", "vault", "zero-knowledge", "config", "env"]
 categories = ["cryptography", "config", "api-bindings"]
 
 [dependencies]
-coffrebox-core = { path = "../coffrebox-core", version = "0.1.0" }
+coffrebox-core = { path = "../coffrebox-core", version = "0.2.0" }
 hex = { workspace = true }
 reqwest = { workspace = true }
 secrecy = { workspace = true }

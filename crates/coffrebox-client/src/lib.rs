@@ -34,7 +34,7 @@ pub use config::{
     OfflineMode, Watch, default_cache_dir,
 };
 pub use error::Error;
-pub use secrecy::{ExposeSecret, SecretString};
+pub use secrecy::{ExposeSecret, SecretSlice, SecretString};
 
 /// Version of the snapshot and token formats this SDK reads.
 pub const FORMAT_VERSION: u32 = coffrebox_core::FORMAT_VERSION;

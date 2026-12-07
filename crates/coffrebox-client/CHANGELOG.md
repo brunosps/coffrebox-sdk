@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- File items (certificates, keys, keystores saved with `coffre set --file`, up to 64 KiB):
+  `Client::file(name)` returns their bytes as a `SecretSlice<u8>`, and `Client::file_names()` lists
+  them. The same pair exists on `blocking::Client`. `get` and `all` are unchanged: a file item still
+  comes as the standard base64 of its content, as in 0.1.0.
+- New errors `Error::NotAFile` (`COFFREBOX_NOT_A_FILE`) and `Error::InvalidFile`
+  (`COFFREBOX_INVALID_FILE`). These codes exist only in the Rust SDK for now.
+- `SecretSlice` is re-exported next to `SecretString`.
+
 ## 0.1.0 (beta)
 
 First public release.

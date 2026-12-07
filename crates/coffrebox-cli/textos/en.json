@@ -1,7 +1,8 @@
 {
   "saida": {
     "recusada": "Output refused: standard output is not a terminal and the value would go to another program or file. Use `coffre run --vault <vault> -- <command>` or pass `--reveal` to allow plaintext output.",
-    "aviso": "WARNING: printing secrets in PLAINTEXT to standard output. Avoid redirecting to unencrypted files."
+    "aviso": "WARNING: printing secrets in PLAINTEXT to standard output. Avoid redirecting to unencrypted files.",
+    "arquivos_fora": "File items are left out: {nomes}. For one of them, use coffre get <vault> <item> --out <path>."
   },
   "erro": {
     "prompt": "failed to read input with echo disabled"
@@ -171,7 +172,22 @@
     "falha_historico": "Failed to fetch history (HTTP {status}).",
     "invalido": "invalid",
     "chave_anterior": "previous key",
-    "verificado": "verified"
+    "verificado": "verified",
+    "gravado_arquivo": "File '{chave}' written ({tamanho} bytes, v{next_ver}).",
+    "arquivo_ler": "Could not read {caminho}: {erro}",
+    "arquivo_nao_comum": "{caminho} is not a regular file. --file stores a file (certificate, key, keystore).",
+    "arquivo_grande": "{caminho} has {tamanho} bytes. A file item holds up to {maximo} bytes (64 KiB). Nothing was written.",
+    "arquivo_quebrado": "File item '{chave}' is damaged: its content does not match its stored size. Write the file again with coffre set --file <path> -- <vault> {chave_shell}.",
+    "saida_gravada": "'{chave}' written to {caminho} ({tamanho} bytes).",
+    "saida_existe": "{caminho} already exists. Nothing was written. Use --force to replace it.",
+    "saida_falhou": "Could not write {caminho}: {erro}",
+    "arquivo_no_terminal": "'{chave}' is a file item and is not printed to the terminal. Use --out <path>, or --reveal with the output redirected.",
+    "ls_arquivo": "file, {tamanho} bytes",
+    "arquivo_nao_buscado": "File item without loaded content. This should not happen.",
+    "saida_invalida": "{caminho} is not a file path. Nothing was written.",
+    "saida_sem_pasta": "The folder of {caminho} does not exist. Nothing was written.",
+    "ja_e_arquivo": "'{chave}' is already a file item, and set does not turn a file into text. To replace the file: coffre set --file <path> -- {cofre} {chave_shell}. To make it text, remove it first with coffre rm -- {cofre} {chave_shell}.",
+    "ja_e_texto": "'{chave}' is already a text item, and set does not turn text into a file. Remove it first with coffre rm -- {cofre} {chave_shell} and write the file again."
   },
   "acao": {
     "registrar_apps": "register applications",
@@ -198,7 +214,9 @@
       "COFFREBOX_TAMPERED": "Snapshot integrity verification failed. Nothing was used.",
       "COFFREBOX_STALE_CACHE": "The server is unreachable and the encrypted cache is too old.",
       "COFFREBOX_INVALID_CONFIG": "Invalid configuration. Check COFFREBOX_URL and COFFREBOX_TOKEN, and check the permissions on COFFREBOX_CACHE_DIR.",
-      "desconhecido": "The SDK returned an unknown error ({codigo})."
+      "desconhecido": "The SDK returned an unknown error ({codigo}).",
+      "COFFREBOX_NOT_A_FILE": "The requested item is a text secret, not a file item.",
+      "COFFREBOX_INVALID_FILE": "The file item is damaged: its content does not match its stored size."
     }
   },
   "membro": {
@@ -234,7 +252,9 @@
     "sem_runtime": "--file writes the file under $XDG_RUNTIME_DIR, which is not set to an absolute path. Nothing was written. --file does not work on macOS and Windows yet.",
     "runtime_inseguro": "{caminho} is not a folder only you can use (it must be yours and not writable by others, and Coffrebox's own folder must be 0700). --file will not write a secret there.",
     "proteger": "Could not protect the CLI process before running the program ({erro}); nothing was run.",
-    "preparar": "Could not prepare the files folder at {caminho}: {erro}"
+    "preparar": "Could not prepare the files folder at {caminho}: {erro}",
+    "arquivos_fora": "File items are left out of the environment: {nomes}. To pass one of them, use --file NAME=item or the [files] section of .coffrebox.toml.",
+    "arquivo_no_env": "File items do not go into environment variables: {nomes}. Move them to the [files] section of .coffrebox.toml or use --file. The program was not run."
   },
   "ajuda": {
     "about": "Coffrebox — The server stores it. Only you can open it.",
@@ -383,26 +403,29 @@
       }
     },
     "set": {
-      "about": "Write or update a secret; read its value only from stdin or a prompt without echo",
-      "long_about": "Write or update a secret; read its value only from stdin or a prompt without echo",
+      "about": "Write or update a secret; read its value only from stdin or a prompt without echo, or store a file with --file",
+      "long_about": "Write or update a secret; read its value only from stdin or a prompt without echo, or store a file with --file",
       "args": {
         "vault": "Vault name or ID",
         "chave": "Secret key name",
         "help": "Show help",
-        "version": "Show version"
+        "version": "Show version",
+        "arquivo": "Store this file (up to 64 KiB) as a file item instead of reading a value"
       }
     },
     "get": {
-      "about": "Read a secret; outside a terminal require --reveal or exit with code 77",
-      "long_about": "Read a secret; outside a terminal require --reveal or exit with code 77",
+      "about": "Read a secret; outside a terminal require --reveal or exit with code 77; --out writes it to a file",
+      "long_about": "Read a secret; outside a terminal require --reveal or exit with code 77; --out writes it to a file",
       "args": {
         "vault": "Vault name or ID",
         "chave": "Secret key name",
         "reveal": "Allow plaintext output to another program or file",
         "help": "Show help",
-        "version": "Show version"
+        "version": "Show version",
+        "saida": "Write the content to a new file, readable only by you (0600)",
+        "force": "With --out, replace a file that already exists"
       },
-      "after_help": "$(coffre get …) requires --reveal. To run a program with secrets, use coffre run --vault <vault> -- <command>."
+      "after_help": "$(coffre get …) requires --reveal. To run a program with secrets, use coffre run --vault <vault> -- <command>. A file item is not printed to the terminal: use --out <path>."
     },
     "init": {
       "about": "Create the project's .coffrebox.toml: environment variables and files linked to vault items, without values",
@@ -412,6 +435,20 @@
         "env": "Variable and item: NAME, NAME=item or NAME=vault/item; repeatable",
         "file": "Variable that gets the path of a file with the item: NAME=item or NAME=vault/item; repeatable",
         "yes": "Confirm without asking, including overwriting the file",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    },
+    "import": {
+      "about": "Import a .env, a Markdown credentials file or a folder of files into a vault, in one write",
+      "long_about": "Import a .env, a Markdown credentials file or a folder of files into a vault, in one write.\n\nEverything is read on this computer. Before writing, the preview shows names only: the new ones, the ones that already exist and the lines or files left out, by line number or path, never by value. Nothing is written without confirmation.\n\nFormats:\n  env       the same .env the web vault imports (repeated name: the last line wins);\n  markdown  lines \"- Label: value\", with the most recent heading as the section (Section/Label);\n  dir       each file in the folder becomes a file item (up to 64 KiB), named by its relative path; symbolic links and .git/ are left out.\n\nWhen a name already exists in the vault, the default is to skip it; --overwrite replaces it (the current version stays in the history).",
+      "args": {
+        "formato": "Source format: env, markdown or dir",
+        "origem": "File (env, markdown) or folder (dir)",
+        "vault": "Destination vault (name or ID)",
+        "overwrite": "Replace items that already exist with the same name",
+        "skip_existing": "Skip items that already exist (the default)",
+        "yes": "Write without asking",
         "help": "Show help",
         "version": "Show version"
       }
@@ -524,7 +561,7 @@
     },
     "run": {
       "about": "Run a child process with secrets in its environment",
-      "long_about": "Run a program with secrets in its environment.\n\nWhere the items come from:\n  --vault NAME      every item in the vault (.coffrebox.toml is ignored);\n  without --vault   the items mapped in .coffrebox.toml in this folder or one above, up to the repository root;\n  COFFREBOX_TOKEN   the credential's vault: the .coffrebox.toml map applies by item name (the vault part is ignored); without the file, every item.\n\nThe program does not get COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE or COFFREBOX_NO_KEYRING, unless a mapped item has that name. Without --file and --mask, the program replaces the CLI in the same process; with them, the CLI stays to delete the files and forwards signals.",
+      "long_about": "Run a program with secrets in its environment.\n\nWhere the items come from:\n  --vault NAME      every item in the vault (.coffrebox.toml is ignored);\n  without --vault   the items mapped in .coffrebox.toml in this folder or one above, up to the repository root;\n  COFFREBOX_TOKEN   the credential's vault: the .coffrebox.toml map applies by item name (the vault part is ignored); without the file, every item.\n\nThe program does not get COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE or COFFREBOX_NO_KEYRING, unless a mapped item has that name. Without --file and --mask, the program replaces the CLI in the same process; with them, the CLI stays to delete the files and forwards signals.\n\nFile items (coffre set --file) only reach the program as files, through --file or the [files] section; with every item, they are left out of the environment.",
       "args": {
         "vault": "Vault name or ID",
         "file": "Write the item to a file under $XDG_RUNTIME_DIR (0600, deleted at the end) and put its path in variable NAME; repeatable",
@@ -685,7 +722,8 @@
     "gravar": "Write {caminho}? [Y/n] ",
     "gravado": "{caminho} written with {n} variables. Run your program with: coffre run -- <command>",
     "gravado_uma": "{caminho} written with 1 variable. Run your program with: coffre run -- <command>",
-    "criados": "Items created in {cofre}: {itens}."
+    "criados": "Items created in {cofre}: {itens}.",
+    "arquivo_no_env": "File items do not go into environment variables: {itens}. Use --file NAME=item for them."
   },
   "doctor": {
     "estado": {
@@ -757,5 +795,48 @@
       "outro_cofre": "the server sent a vault that is not the credential's",
       "cofre": "the credential's vault did not pass the check: {erro}"
     }
+  },
+  "importar": {
+    "previa": "Import preview for vault {cofre} (nothing written yet):",
+    "novos": "  New ({n}): {nomes}",
+    "conflitos_pular": "  Already exist ({n}) and stay as they are: {nomes}. Use --overwrite to replace them.",
+    "conflitos_substituir": "  Already exist ({n}) and will be replaced (the current version stays in the history): {nomes}",
+    "recusadas": "  Not importable ({n}):",
+    "recusa_linha": "line {linha}: {motivo}",
+    "recusa_linha_nome": "line {linha} ({nome}): {motivo}",
+    "recusa_caminho": "{caminho}: {motivo}",
+    "nada": "Nothing to write.",
+    "confirmar": "Write {n} items to vault {cofre}? [y/N] ",
+    "cancelado": "Import cancelled. Nothing was written.",
+    "muitos": "There are {n} items, and one import writes up to {maximo} at a time. Nothing was written. Split the source into parts.",
+    "grande_demais": "The items add up to about {tamanho} KB, above the {maximo} KB of one import. Nothing was written. Split the source into parts.",
+    "gravados": "Imported {n} items into vault {cofre}: {novos} new and {substituidos} replaced.",
+    "origem_ler": "Could not read {caminho}: {erro}",
+    "origem_grande": "{caminho} has more than {maximo} bytes. Nothing was read.",
+    "nao_e_texto": "{caminho} is not UTF-8 text.",
+    "nao_e_arquivo": "{caminho} is not a regular file.",
+    "nao_e_pasta": "{caminho} is not a folder. The dir format imports the files in a folder.",
+    "motivo": {
+      "nome": "the name must start with a letter or _ and contain only letters, numbers and _",
+      "aspas": "the quotes do not close",
+      "depois_das_aspas": "there is text after the quotes",
+      "fragmento": "does not look like NAME=value (perhaps part of a key pasted without quotes)",
+      "sem_valor": "has no value",
+      "sem_igual": "missing = between the name and value",
+      "repetido": "appears again on line {linha}; the last one is used, as in the shell",
+      "sem_rotulo": "has no label before the :",
+      "grande": "has {tamanho} bytes; a file item holds up to {maximo} bytes (64 KiB)",
+      "link": "is a symbolic link, which is not followed",
+      "nao_comum": "is not a regular file",
+      "nome_nao_utf8": "the name is not UTF-8 and cannot become an item name",
+      "ilegivel": "could not be read: {erro}",
+      "mudou": "changed while being read; run again",
+      "nome_longo": "the name is longer than {maximo} characters",
+      "ambiguo": "the vault has more than one item with this name; there is no way to tell which one to replace",
+      "tipo_diferente": "the vault item is of another kind (text or file), and import does not change the kind; use coffre set",
+      "rotulo_suspeito": "the label looks like it holds a value (address, e-mail or key); write - Label: value"
+    },
+    "pasta_grande": "{caminho} has more than {itens} files or more than {maximo} KB, the maximum for one import. Nothing was written. Import one part of the folder at a time.",
+    "pasta_funda": "{caminho} has too many folders (more than {entradas} entries or {niveis} levels). Nothing was written. Import one part of the folder at a time."
   }
 }

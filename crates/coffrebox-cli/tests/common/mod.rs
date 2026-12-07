@@ -284,6 +284,8 @@ pub struct SnapSpec<'a> {
     pub key_version: u32,
     pub revision: u64,
     pub items: Vec<(Uuid, u32, &'a str, &'a str)>,
+    /// Itens de arquivo (id, versão, nome, conteúdo).
+    pub arquivos: Vec<(Uuid, u32, &'a str, &'a [u8])>,
 }
 
 impl<'a> SnapSpec<'a> {
@@ -304,6 +306,7 @@ impl<'a> SnapSpec<'a> {
             key_version: 1,
             revision: 2,
             items: vec![],
+            arquivos: vec![],
         }
     }
 
@@ -318,27 +321,33 @@ impl<'a> SnapSpec<'a> {
 
         let mut wire_items = Vec::new();
         let mut entries = Vec::new();
-        for (id, version, nome, valor) in &self.items {
+        let textos = self.items.iter().map(|(id, version, nome, valor)| {
+            (*id, *version, ItemPayload::new_secret(*nome, *valor))
+        });
+        let arquivos = self.arquivos.iter().map(|(id, version, nome, bytes)| {
+            (*id, *version, ItemPayload::new_file(*nome, bytes).unwrap())
+        });
+        for (id, version, payload) in textos.chain(arquivos) {
             let (ct, sha) = encrypt_item(
                 self.vk,
                 self.vault_id,
-                *id,
-                *version,
+                id,
+                version,
                 self.key_version,
-                &ItemPayload::new_secret(*nome, *valor),
+                &payload,
             )
             .unwrap();
             wire_items.push(EncryptedItemWire {
-                id: *id,
-                version: *version,
+                id,
+                version,
                 key_version: self.key_version,
                 ciphertext: ct,
                 sha256: sha.clone(),
             });
             entries.push(ManifestItemEntry {
-                id: *id,
+                id,
                 sha256: sha,
-                version: *version,
+                version,
             });
         }
         wire_items.sort_by_key(|i| i.id.as_hyphenated().to_string());

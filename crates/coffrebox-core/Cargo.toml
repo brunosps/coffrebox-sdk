@@ -1,6 +1,6 @@
 [package]
 name = "coffrebox-core"
-version.workspace = true
+version = "0.2.0"
 edition.workspace = true
 rust-version = "1.89"
 authors = ["Bruno Santos"]

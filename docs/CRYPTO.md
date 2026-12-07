@@ -398,6 +398,56 @@ The VK is sealed individually to each member (`recipient_id = user_id`) and each
     `valor` is its content.
   - **Everything is encrypted in a single AEAD payload**, including `nome` and `tipo`. The server
     never learns any item name.
+- **File item (core 0.2.0, CLI 0.5.0):** binary content (certificate, key, keystore) is stored as a
+  marked `segredo`. There is no new `tipo` and no new `v`, because either would make the whole vault
+  unreadable for older clients.
+  ```json
+  {"arquivo":{"tamanho":4},"nome":"certs/tls.pem","nota":null,"tipo":"segredo","totp":null,"url":null,"usuario":null,"v":1,"valor":"YWJjZA=="}
+  ```
+  - **Mark:** the optional `arquivo` field (= file), with `tamanho` (= size) equal to the number of
+    bytes of the content, written as a JSON integer (no dot, no exponent). Keys stay in lexicographic
+    order, so `arquivo` comes first. A `tamanho` written as `4.0` is an unreadable mark for the core;
+    JavaScript cannot see the difference after `JSON.parse` and accepts it (only a writer outside
+    these rules writes it that way).
+  - **`valor`:** standard base64 of the bytes (RFC 4648 §4, alphabet `A-Za-z0-9+/`, with `=`),
+    canonical: no whitespace and no non-zero trailing bits. It is not the `b64url` of §3.
+  - **At most 65,536 bytes (64 KiB) of content.** In base64 that is 87,384 characters, below the
+    Linux 128 KiB limit for a single environment variable (`MAX_ARG_STRLEN`).
+  - **Writing:** new clients refuse to write a file item above the limit or whose mark does not match
+    its content. Key rotation (§5.5) re-encrypts items as they are, without that check, so a broken
+    item never blocks rotating the vault.
+  - **Text items carry no `arquivo`:** the field is omitted, not written as `null`, so a text item is
+    byte for byte the same as before.
+  - **Reading in new clients:** the vault opens whole. The content is decoded only when asked for,
+    and then the mark requires `tipo` `"segredo"`, `tamanho` up to 64 KiB, strict base64 and a length
+    that matches `tamanho`. Any mismatch is an error **of that item only**, never of the vault.
+  - **Unreadable mark:** a mark that is not an object with a non-negative integer `tamanho` (for
+    example `"x"`, `{}` or `{"tamanho":-1}`) does not invalidate the item. It is read as an invalid
+    mark: the vault opens and only that item's content fails. A new client that rewrites such an item
+    writes the mark with `tamanho` 2^64−1, which stays invalid. Extra fields inside the mark are
+    ignored. A repeated key in the item JSON still invalidates the item, as for any other field.
+  - **What older clients see** (core 0.1.x: CLI up to 0.4.x, Rust and TypeScript SDKs 0.1.0,
+    browser extension 0.1.6 and the previous web vault). All of them ignore `arquivo`, because the
+    payload does not reject unknown fields.
+    - **CLI and SDKs:** a text secret whose value is the base64. The old `get` and `run` deliver that
+      text, and the old `env` lists it as `name=value`. A name with `/` (such as `certs/tls.pem`) may
+      not be accepted by whatever reads the generated `.env`. The SDKs' `get`/`all` (including Rust
+      0.2.0) also return the base64; Rust SDK 0.2.0 gives the bytes with `Client::file`.
+    - **Environment of the old `run`:** without `.coffrebox.toml`, the old `run` puts every item of
+      the vault in the environment.
+      - **Linux:** a file item fits in one variable. The total environment (`ARG_MAX`) is usually a
+        quarter of the stack limit, about 2 MiB, or roughly 20 times the largest item. Above that the
+        `run` fails with `E2BIG`.
+      - **macOS:** the total `ARG_MAX` is 1 MiB, roughly 11 times the largest item.
+      - **Windows:** the documented limit is 32,767 characters per variable. A file above 24,575 bytes
+        exceeds it in base64 and may make the old `run` fail on Windows.
+    - **Extension 0.1.6:** lists the item as a secret, and Show and Copy give the base64. From 0.2.0
+      on, the extension leaves file items out.
+    - **Previous web vault:** a text secret.
+    - **Rewriting:** an older client that rewrites the item loses the mark but not the content: the
+      item becomes text with the same base64. That happens when it is edited in an old web tab and on
+      a key rotation (§5.5) done by a CLI up to 0.4.x, which rewrites every item. To restore the mark,
+      write the file again with a new client.
 - **XChaCha20-Poly1305 encryption:**
   - Key: the `vk` for `key_version`
   - `nonce`: 24 random bytes (`getrandom`)

@@ -14,13 +14,13 @@
 //! }
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use secrecy::SecretString;
+use secrecy::{SecretSlice, SecretString};
 
 use crate::{ClientConfig, Error, Watch};
 
@@ -157,6 +157,16 @@ impl Client {
 
     pub fn all(&self) -> Result<BTreeMap<String, SecretString>, Error> {
         run(&self.rt, self.inner.all())
+    }
+
+    /// See [`crate::Client::file_names`].
+    pub fn file_names(&self) -> Result<BTreeSet<String>, Error> {
+        run(&self.rt, self.inner.file_names())
+    }
+
+    /// See [`crate::Client::file`].
+    pub fn file(&self, name: &str) -> Result<SecretSlice<u8>, Error> {
+        run(&self.rt, self.inner.file(name))
     }
 
     pub fn refresh(&self) -> Result<(), Error> {

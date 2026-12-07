@@ -88,6 +88,21 @@ impl Scenario {
     }
 
     pub fn snapshot(&self, revision: u64, items: &[(Uuid, u32, &str, &str)]) -> EncryptedSnapshot {
+        let payloads: Vec<(Uuid, u32, ItemPayload)> = items
+            .iter()
+            .map(|(id, version, name, value)| {
+                (*id, *version, ItemPayload::new_secret(*name, *value))
+            })
+            .collect();
+        self.snapshot_with(revision, &payloads)
+    }
+
+    /// Snapshot with ready payloads (file items, for instance).
+    pub fn snapshot_with(
+        &self,
+        revision: u64,
+        items: &[(Uuid, u32, ItemPayload)],
+    ) -> EncryptedSnapshot {
         let (encrypted_meta, meta_sha) = encrypt_vault_meta(
             &self.vk,
             self.vault_id,
@@ -97,16 +112,9 @@ impl Scenario {
         .unwrap();
         let mut entries = Vec::new();
         let mut wire = Vec::new();
-        for (id, version, name, value) in items {
-            let (ct, sha) = encrypt_item(
-                &self.vk,
-                self.vault_id,
-                *id,
-                *version,
-                1,
-                &ItemPayload::new_secret(*name, *value),
-            )
-            .unwrap();
+        for (id, version, payload) in items {
+            let (ct, sha) =
+                encrypt_item(&self.vk, self.vault_id, *id, *version, 1, payload).unwrap();
             entries.push(ManifestItemEntry {
                 id: *id,
                 sha256: sha.clone(),
