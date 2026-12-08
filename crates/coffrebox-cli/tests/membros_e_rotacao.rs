@@ -67,10 +67,6 @@ async fn cofre_so_da_dona(
     (srv, dona, home, sess, vault_id)
 }
 
-fn last4(fp: &str) -> String {
-    fp[fp.len() - 4..].to_string()
-}
-
 /// Tenta abrir um envelope de VK concedido pela dona com uma chave privada qualquer.
 fn opens_with(
     grant: &Value,
@@ -126,12 +122,18 @@ async fn ataque_impressao_digital_do_servidor_nao_libera_vk_para_chave_trocada()
 
     let run = coffre(
         &["member", "confirm", &vault_id.to_string(), &membro.email],
-        Some(&format!("{}\n", last4(&membro.keys.fingerprint()))),
+        Some(&format!("{}\n", membro.keys.fingerprint())),
         &sess,
         &home,
     )
     .await;
 
+    // A impressão que o servidor informou não aparece na tela.
+    assert!(
+        !run.stderr.contains(&membro.keys.fingerprint()),
+        "{}",
+        run.stderr
+    );
     for body in srv.posts_to(&members_path) {
         assert!(
             !opens_with(
@@ -196,7 +198,7 @@ async fn ataque_servidor_nao_escala_o_papel_do_convite() {
 
     let run = coffre(
         &["member", "confirm", &vault_id.to_string(), &membro.email],
-        Some(&format!("{}\n", last4(&membro.keys.fingerprint()))),
+        Some(&format!("{}\n", membro.keys.fingerprint())),
         &sess,
         &home,
     )
@@ -218,7 +220,7 @@ async fn ataque_servidor_nao_escala_o_papel_do_convite() {
     );
 }
 
-/// Sem o aceite da pessoa (link do e-mail), `member confirm` para antes de pedir os 4 caracteres
+/// Sem o aceite da pessoa (link do e-mail), `member confirm` para antes de pedir a impressão digital
 /// e não manda nada ao servidor, que também recusaria.
 #[tokio::test(flavor = "multi_thread")]
 async fn confirmar_sem_o_aceite_do_convite_para_antes_de_enviar() {
@@ -241,7 +243,7 @@ async fn confirmar_sem_o_aceite_do_convite_para_antes_de_enviar() {
             "--role",
             "viewer",
         ],
-        Some(&format!("{}\n", last4(&membro.keys.fingerprint()))),
+        Some(&format!("{}\n", membro.keys.fingerprint())),
         &sess,
         &home,
     )
@@ -496,10 +498,24 @@ async fn somente_a_dona_altera_a_lista_assinada() {
     srv.route("GET", &snapshot_path(vault_id), 200, snap.json());
     srv.route("GET", "/api/v1/users/lookup", 200, novo.lookup_json());
     let id = vault_id.to_string();
+    let conferido = coffre(
+        &[
+            "vault",
+            "trust",
+            &id,
+            "--fingerprint",
+            &dona.keys.fingerprint(),
+        ],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert!(conferido.ok, "{}", conferido.stderr);
 
     let confirm = coffre(
         &["member", "confirm", &id, &novo.email, "--role", "viewer"],
-        Some(&format!("{}\n", last4(&novo.keys.fingerprint()))),
+        Some(&format!("{}\n", novo.keys.fingerprint())),
         &sess,
         &home,
     )
@@ -518,4 +534,51 @@ async fn somente_a_dona_altera_a_lista_assinada() {
         srv.captured().iter().all(|c| c.method != "POST"),
         "nenhuma alteração pode ser enviada por quem não é dono"
     );
+}
+
+/// O dono digita a impressão inteira que o membro mandou. A CLI não mostra a calculada antes, e os
+/// 4 últimos caracteres não bastam.
+#[tokio::test(flavor = "multi_thread")]
+async fn confirmar_membro_pede_a_impressao_inteira_sem_mostrar_a_calculada() {
+    let (srv, dona, home, sess, vault_id) = cofre_so_da_dona("membro-inteira").await;
+    let membro = Persona::new("membro@ficticio.local");
+    srv.route("GET", "/api/v1/users/lookup", 200, membro.lookup_json());
+    let members_path = rotas_do_confirm(
+        &srv,
+        vault_id,
+        &dona,
+        json!({ "email": membro.email, "role": "viewer", "accepted_at": "2026-11-26T12:00:00Z" }),
+    );
+    let fp = membro.keys.fingerprint();
+    let id = vault_id.to_string();
+    let args = [
+        "member",
+        "confirm",
+        id.as_str(),
+        membro.email.as_str(),
+        "--role",
+        "viewer",
+    ];
+
+    for errada in [&fp[fp.len() - 4..], &dona.keys.fingerprint()[..]] {
+        let r = coffre(&args, Some(&format!("{errada}\n")), &sess, &home).await;
+        assert_eq!(r.code, Some(10), "{}", r.stderr);
+        assert!(
+            !r.stderr.contains(&fp),
+            "a CLI mostrou a impressão calculada: {}",
+            r.stderr
+        );
+        assert!(!r.stdout.contains(&fp), "{}", r.stdout);
+        assert!(srv.posts_to(&members_path).is_empty());
+    }
+
+    let r = coffre(
+        &args,
+        Some(&format!("{}\n", fp.replace(' ', ""))),
+        &sess,
+        &home,
+    )
+    .await;
+    assert!(r.ok, "{}", r.stderr);
+    assert_eq!(srv.posts_to(&members_path).len(), 1);
 }

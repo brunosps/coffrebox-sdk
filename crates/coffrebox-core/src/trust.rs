@@ -6,9 +6,12 @@
 //!
 //! - **Own vault** (`owner_user_id` is the account itself): the person's own signing key, derived
 //!   locally from the session keyset.
-//! - **Shared vault**: trust on first use (TOFU). On the first read the client pins the owner key
-//!   in a local [`VaultPin`]; from then on any change is refused with
-//!   [`CoreError::OwnerKeyChanged`] until the person explicitly confirms the new fingerprint.
+//! - **Shared vault**: the owner's whole fingerprint, checked by the person. Without a local
+//!   [`VaultPin`] (new device or erased state) the vault stays locked with
+//!   [`CoreError::TrustRequired`] and nothing is decrypted until the person types the owner's
+//!   fingerprint received through another channel. That pins the owner key; from then on any
+//!   change is refused with [`CoreError::OwnerKeyChanged`] until the person types the new whole
+//!   fingerprint.
 //!
 //! The same [`VaultPin`] keeps `revision`, `roster_version` and `key_version`, which can only grow
 //! (rollback protection for people, as the application SDKs already do).
@@ -222,9 +225,8 @@ pub enum AnchorSource {
     Own,
     /// Shared vault whose owner key was already pinned on this device.
     Pinned,
-    /// First use of a shared vault: the owner key was pinned just now.
-    FirstUse,
-    /// The person explicitly confirmed the owner's new fingerprint.
+    /// The person typed the owner's whole fingerprint (first use on this device or a new owner
+    /// key), and it matched the one presented.
     Reconfirmed,
 }
 
@@ -401,9 +403,13 @@ pub struct RotationPlan {
 
 /// Verifies and decrypts a snapshot for a person using **only** local anchors.
 ///
-/// `pin` is the stored state of this vault (or `None` on first use). Pass
-/// `accept_owner_fingerprint` only after the person checked the owner's new fingerprint through
-/// another channel.
+/// `pin` is the stored state of this vault (or `None` when this device has none). Pass
+/// `accept_owner_fingerprint` only with the whole fingerprint the person typed or pasted, as
+/// received from the owner through another channel; never with the fingerprint the server
+/// presented.
+///
+/// A shared vault without a pin is refused with [`CoreError::TrustRequired`] before anything is
+/// decrypted, also when the typed fingerprint does not match. An own vault needs no pin.
 pub fn verify_vault_for_user(
     snapshot: &EncryptedSnapshot,
     user_id: Uuid,
@@ -429,7 +435,6 @@ pub fn verify_vault_for_user(
             // The server now says this vault is mine; before, it belonged to someone else.
             return Err(CoreError::OwnerKeyChanged {
                 pinned: p.display_fingerprint(),
-                presented: user_keys.fingerprint(),
             });
         }
         (user_keys.sign_public_bytes(), AnchorSource::Own)
@@ -444,29 +449,28 @@ pub fn verify_vault_for_user(
             Some(p) => {
                 let presented = presented_owner_fingerprint(snapshot, &presented_pk)?;
                 match accept_owner_fingerprint {
-                    Some(accepted) if fingerprints_match(accepted, &presented) => {
+                    Some(accepted) if fingerprints_match(&presented, accepted) => {
                         (presented_pk, AnchorSource::Reconfirmed)
                     }
                     _ => {
                         return Err(CoreError::OwnerKeyChanged {
                             pinned: p.display_fingerprint(),
-                            presented,
                         });
                     }
                 }
             }
             None => {
-                if let Some(expected) = accept_owner_fingerprint {
-                    let presented = presented_owner_fingerprint(snapshot, &presented_pk)?;
-                    if !fingerprints_match(expected, &presented) {
-                        return Err(CoreError::OwnerKeyChanged {
-                            pinned: expected.to_string(),
-                            presented,
+                // Nothing is decrypted before the person checks the whole fingerprint.
+                let presented = presented_owner_fingerprint(snapshot, &presented_pk)?;
+                match accept_owner_fingerprint {
+                    Some(typed) if fingerprints_match(&presented, typed) => {
+                        (presented_pk, AnchorSource::Reconfirmed)
+                    }
+                    _ => {
+                        return Err(CoreError::TrustRequired {
+                            owner_user_id: snapshot.owner_user_id,
                         });
                     }
-                    (presented_pk, AnchorSource::Reconfirmed)
-                } else {
-                    (presented_pk, AnchorSource::FirstUse)
                 }
             }
         }
@@ -530,7 +534,8 @@ pub fn verify_vault_for_user(
 }
 
 /// Owner fingerprint as presented by the server, computed from the list signed by the presented
-/// key itself (only for showing to the person; it is not an anchor).
+/// key itself. It is only compared with what the person typed; it is not an anchor and never
+/// leaves the core.
 fn presented_owner_fingerprint(
     snapshot: &EncryptedSnapshot,
     presented_pk: &[u8; 32],
@@ -599,17 +604,7 @@ fn same_key(envelope: &str, expected: &[u8; 32]) -> Result<bool> {
     Ok(bool::from(bytes.ct_eq(expected)))
 }
 
-/// Compares fingerprints ignoring spaces, hyphens and case.
-pub fn fingerprints_match(a: &str, b: &str) -> bool {
-    let norm = |s: &str| -> String {
-        s.chars()
-            .filter(|c| !c.is_ascii_whitespace() && *c != '-')
-            .map(|c| c.to_ascii_lowercase())
-            .collect()
-    };
-    let (na, nb) = (norm(a), norm(b));
-    na.len() == nb.len() && bool::from(na.as_bytes().ct_eq(nb.as_bytes()))
-}
+pub use crate::keys::fingerprints_match;
 
 #[cfg(test)]
 mod tests {
@@ -751,10 +746,300 @@ mod tests {
         assert!(verify_vault_for_user(&snap(5, 2), user_id, &keys, Some(&t.pin), None).is_ok());
     }
 
+    use crate::keys::compute_fingerprint;
+    use crate::manifest::VaultManifest;
+    use crate::snapshot::SnapshotRecipientEnvelope;
+    use crate::vault::{RecipientKind, VaultMeta, encrypt_vault_meta, seal_vault_key};
+
+    struct Pessoa {
+        id: Uuid,
+        keys: UserKeyset,
+    }
+
+    /// Fixed keys, so the search for a forged key always takes the same number of attempts.
+    fn pessoa(seed: u8) -> Pessoa {
+        Pessoa {
+            id: Uuid::from_u128(u128::from(seed) + 1),
+            keys: UserKeyset::from_raw([seed; 32], [seed.wrapping_add(128); 32]),
+        }
+    }
+
+    /// Shared vault as the server presents it to `member`: `signer` signs the list, the manifest
+    /// and the VK, and the owner entry in the list carries `signer`'s key with `owner_enc_pub`.
+    /// With the real owner as `signer` it is the legitimate vault; with an attacker, the forgery.
+    fn shared_snapshot(
+        vault_id: Uuid,
+        owner_id: Uuid,
+        signer: &UserKeyset,
+        owner_enc_pub: String,
+        member: &Pessoa,
+        revision: u64,
+    ) -> EncryptedSnapshot {
+        let vk = VaultKey::generate().unwrap();
+        let (meta, meta_sha) = encrypt_vault_meta(&vk, vault_id, 1, &VaultMeta::new("v")).unwrap();
+        let (manifest, manifest_sig) =
+            VaultManifest::new(vault_id, revision, 1, owner_id, meta_sha, vec![])
+                .unwrap()
+                .sign(signer)
+                .unwrap();
+        let (sealed_vk, vk_sig) = seal_vault_key(
+            &vk,
+            &member.keys.enc_public_bytes(),
+            RecipientKind::User,
+            vault_id,
+            member.id,
+            1,
+            signer,
+        )
+        .unwrap();
+        let members = vec![
+            RosterMember {
+                enc_pub: owner_enc_pub,
+                role: VaultRole::Owner,
+                sign_pub: signer.sign_public_envelope(),
+                user_id: owner_id,
+            },
+            RosterMember {
+                enc_pub: member.keys.enc_public_envelope(),
+                role: VaultRole::Editor,
+                sign_pub: member.keys.sign_public_envelope(),
+                user_id: member.id,
+            },
+        ];
+        let (roster, roster_sig) = MemberRoster::new(vault_id, revision as u32, members)
+            .unwrap()
+            .sign(signer)
+            .unwrap();
+        EncryptedSnapshot {
+            v: 1,
+            vault_id,
+            owner_user_id: owner_id,
+            owner_sign_public_key: signer.sign_public_envelope(),
+            encrypted_meta: meta,
+            recipient: SnapshotRecipientEnvelope {
+                kind: RecipientKind::User,
+                id: member.id,
+                key_version: 1,
+                sealed_vk,
+                vk_sig,
+                granted_by_user_id: owner_id,
+            },
+            manifest,
+            manifest_sig,
+            member_roster: Some(roster),
+            member_roster_sig: Some(roster_sig),
+            items: vec![],
+        }
+    }
+
+    fn legit(owner: &Pessoa, member: &Pessoa, vault_id: Uuid, revision: u64) -> EncryptedSnapshot {
+        shared_snapshot(
+            vault_id,
+            owner.id,
+            &owner.keys,
+            owner.keys.enc_public_envelope(),
+            member,
+            revision,
+        )
+    }
+
+    /// What a compromised server does in seconds: grinds an encryption key so that the
+    /// fingerprint, together with `sign_pub`, ends with the same 4 characters as `target`.
+    fn forged_enc_pub_with_same_last4(sign_pub: &[u8; 32], target: &str) -> String {
+        let last4 = &target[target.len() - 4..];
+        for i in 0u64.. {
+            let mut enc = [0u8; 32];
+            enc[..8].copy_from_slice(&i.to_le_bytes());
+            let fp = compute_fingerprint(&enc, sign_pub);
+            if fp.ends_with(last4) && fp != target {
+                return crate::keys::encode_x25519_pub(&enc);
+            }
+        }
+        unreachable!()
+    }
+
+    fn trust_required(owner_user_id: Uuid) -> CoreError {
+        CoreError::TrustRequired { owner_user_id }
+    }
+
     #[test]
-    fn fingerprint_comparison_ignores_spaces_and_case() {
-        assert!(fingerprints_match("ab12 cd34", "AB12-CD34"));
-        assert!(!fingerprints_match("ab12 cd34", "ab12 cd35"));
-        assert!(!fingerprints_match("ab12", "ab12 cd34"));
+    fn shared_vault_without_a_pin_is_locked_and_nothing_is_decrypted() {
+        let (owner, member) = (pessoa(1), pessoa(2));
+        let vault_id = random_uuid_v4().unwrap();
+        let mut snap = legit(&owner, &member, vault_id, 2);
+        // A sealed key nobody can open: if anything were decrypted, the error would be another.
+        snap.recipient.sealed_vk = legit(&owner, &pessoa(3), vault_id, 2).recipient.sealed_vk;
+
+        let err = verify_vault_for_user(&snap, member.id, &member.keys, None, None).unwrap_err();
+        assert_eq!(err, trust_required(owner.id));
+    }
+
+    #[test]
+    fn wrong_or_partial_fingerprint_keeps_the_vault_locked() {
+        let (owner, member) = (pessoa(4), pessoa(5));
+        let snap = legit(&owner, &member, random_uuid_v4().unwrap(), 2);
+        let fp = owner.keys.fingerprint();
+        let locked = trust_required(owner.id);
+        let (someone_else, own) = (pessoa(6).keys.fingerprint(), member.keys.fingerprint());
+        for typed in [
+            "",
+            &fp[fp.len() - 4..],
+            &fp[..fp.len() - 1],
+            someone_else.as_str(),
+            own.as_str(),
+        ] {
+            let err = verify_vault_for_user(&snap, member.id, &member.keys, None, Some(typed))
+                .expect_err(typed);
+            assert_eq!(err, locked, "typed: {typed:?}");
+        }
+    }
+
+    #[test]
+    fn whole_fingerprint_opens_the_vault_and_pins_the_owner_key() {
+        let (owner, member) = (pessoa(7), pessoa(8));
+        let vault_id = random_uuid_v4().unwrap();
+        let typed = owner.keys.fingerprint().to_uppercase().replace(' ', "-");
+
+        let t = verify_vault_for_user(
+            &legit(&owner, &member, vault_id, 2),
+            member.id,
+            &member.keys,
+            None,
+            Some(&typed),
+        )
+        .unwrap();
+        assert_eq!(t.anchor, AnchorSource::Reconfirmed);
+        assert_eq!(t.pin.owner_user_id, owner.id);
+        assert_eq!(
+            t.pin.owner_sign_public_key,
+            owner.keys.sign_public_envelope()
+        );
+        assert_eq!(t.owner_fingerprint, Some(owner.keys.fingerprint()));
+
+        let again = verify_vault_for_user(
+            &legit(&owner, &member, vault_id, 3),
+            member.id,
+            &member.keys,
+            Some(&t.pin),
+            None,
+        )
+        .unwrap();
+        assert_eq!(again.anchor, AnchorSource::Pinned);
+    }
+
+    #[test]
+    fn forged_owner_key_with_the_same_last4_is_refused_on_first_use() {
+        let (owner, member, attacker) = (pessoa(9), pessoa(10), pessoa(11));
+        let real = owner.keys.fingerprint();
+        let enc = forged_enc_pub_with_same_last4(&attacker.keys.sign_public_bytes(), &real);
+        let forged = shared_snapshot(
+            random_uuid_v4().unwrap(),
+            owner.id,
+            &attacker.keys,
+            enc.clone(),
+            &member,
+            2,
+        );
+        let presented = crate::keys::compute_fingerprint_from_envelopes(
+            &enc,
+            &attacker.keys.sign_public_envelope(),
+        )
+        .unwrap();
+        assert_eq!(presented[presented.len() - 4..], real[real.len() - 4..]);
+
+        // The person types the owner's real fingerprint, received through another channel.
+        let err =
+            verify_vault_for_user(&forged, member.id, &member.keys, None, Some(&real)).unwrap_err();
+        assert_eq!(err, trust_required(owner.id));
+    }
+
+    #[test]
+    fn forged_owner_key_with_the_same_last4_is_refused_on_owner_change() {
+        let (owner, member, attacker) = (pessoa(12), pessoa(13), pessoa(14));
+        let vault_id = random_uuid_v4().unwrap();
+        let real = owner.keys.fingerprint();
+        let pinned = verify_vault_for_user(
+            &legit(&owner, &member, vault_id, 2),
+            member.id,
+            &member.keys,
+            None,
+            Some(&real),
+        )
+        .unwrap()
+        .pin;
+
+        let enc = forged_enc_pub_with_same_last4(&attacker.keys.sign_public_bytes(), &real);
+        let forged = shared_snapshot(vault_id, owner.id, &attacker.keys, enc, &member, 3);
+        for typed in [real.as_str(), &real[real.len() - 4..]] {
+            let err =
+                verify_vault_for_user(&forged, member.id, &member.keys, Some(&pinned), Some(typed))
+                    .unwrap_err();
+            assert!(
+                matches!(err, CoreError::OwnerKeyChanged { ref pinned, .. } if *pinned == real),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn forged_member_key_with_the_same_last4_does_not_match() {
+        let (member, attacker) = (pessoa(15), pessoa(16));
+        let real = member.keys.fingerprint();
+        let enc = forged_enc_pub_with_same_last4(&attacker.keys.sign_public_bytes(), &real);
+        let forged = crate::keys::compute_fingerprint_from_envelopes(
+            &enc,
+            &attacker.keys.sign_public_envelope(),
+        )
+        .unwrap();
+        assert_eq!(forged[forged.len() - 4..], real[real.len() - 4..]);
+        // The owner confirming the member types what the member sent through another channel.
+        assert!(!fingerprints_match(&forged, &real));
+        assert!(fingerprints_match(&real, &real));
+    }
+
+    #[test]
+    fn fingerprints_match_takes_only_the_whole_fingerprint() {
+        let fp = pessoa(17).keys.fingerprint();
+        let plain = fp.replace(' ', "");
+        assert!(fingerprints_match(&fp, &plain));
+        assert!(fingerprints_match(&fp, &plain.to_uppercase()));
+        assert!(fingerprints_match(
+            &fp,
+            &format!("  {}\n", fp.replace(' ', "-"))
+        ));
+        // Pasted from a chat app: non-breaking spaces and a dash.
+        assert!(fingerprints_match(&fp, &fp.replace(' ', "\u{a0}")));
+        assert!(fingerprints_match(&fp, &fp.replace(' ', "\u{2013}")));
+        // Zero-width characters and direction marks that some apps paste.
+        assert!(fingerprints_match(
+            &fp,
+            &format!("\u{2066}{}\u{2069}", fp.replace(' ', "\u{200b}"))
+        ));
+        assert!(fingerprints_match(&fp, &format!("\u{feff}{plain}\u{200e}")));
+
+        assert!(!fingerprints_match(&fp, ""));
+        assert!(!fingerprints_match(&fp, &plain[28..]));
+        assert!(!fingerprints_match(&fp, &plain[..31]));
+        assert!(!fingerprints_match(&fp, &format!("{plain}0")));
+        assert!(!fingerprints_match(&fp, &format!("0x{plain}")));
+        let mut other = plain.clone().into_bytes();
+        other[0] = if other[0] == b'0' { b'1' } else { b'0' };
+        assert!(!fingerprints_match(
+            &fp,
+            std::str::from_utf8(&other).unwrap()
+        ));
+        // Not hexadecimal, even when the computed value is the same text.
+        let g = "g".repeat(32);
+        assert!(!fingerprints_match(&g, &g));
+    }
+
+    #[test]
+    fn fingerprint_comparison_ignores_separators_and_case_but_needs_the_whole_fingerprint() {
+        let fp = "ab12 cd34 ef56 0718 293a 4b5c 6d7e 8f90";
+        assert!(fingerprints_match(fp, &fp.to_uppercase().replace(' ', "-")));
+        assert!(!fingerprints_match(fp, &fp.replace("8f90", "8f91")));
+        assert!(!fingerprints_match("ab12 cd34", "AB12-CD34"));
+        assert!(!fingerprints_match("", ""));
+        assert!(!fingerprints_match("-", " "));
     }
 }

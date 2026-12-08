@@ -111,7 +111,8 @@ fn app_grant_is_refused_for_anyone_but_the_owner() {
     }
     .json();
 
-    let err = prepare_app_grant(&editor.session_json(), &snap, "", "Worker").unwrap_err();
+    let state = verified_state(&editor, &snap, &owner);
+    let err = prepare_app_grant(&editor.session_json(), &snap, &state, "Worker").unwrap_err();
     assert!(
         err.message().starts_with("[FORBIDDEN]"),
         "{}",

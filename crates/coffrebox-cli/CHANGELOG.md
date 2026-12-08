@@ -1,5 +1,33 @@
 # Histórico de mudanças
 
+## 0.6.0
+
+### Cofre compartilhado num aparelho novo
+
+Um cofre que alguém compartilhou com você não abre mais em silêncio no primeiro uso. Num aparelho novo, ou depois de
+apagar o estado local, ele fica fechado até você conferir a impressão digital inteira do dono, recebida por outro
+canal.
+
+- Todo comando num cofre compartilhado ainda não conferido (`ls`, `get`, `set`, `run`, `import`, `member`, `app` e os
+  outros) sai com 10, antes de ler ou gravar qualquer coisa, e diz para rodar `coffre vault trust <cofre>`.
+- `coffre vault trust COFRE` pede a impressão inteira do dono (32 caracteres; espaços, hífens e maiúsculas não
+  contam), sem mostrar a esperada. `--fingerprint "<impressão>"` faz o mesmo em scripts. Errada, parcial (como os 4
+  últimos caracteres) ou vazia sai com 10, sem gravar nada. Mostra o e-mail do dono como o servidor informa, só como
+  indicação de a quem pedir.
+- No próprio cofre, `coffre vault trust` mostra a impressão digital da sua conta, para mandar a quem vai usar.
+- A troca de chave do dono também pede a impressão nova inteira, e o alerta mostra só a impressão já conferida.
+- `coffre member confirm` pede a impressão inteira que a pessoa mandou e não mostra mais a calculada.
+- `coffre vault ls` marca o cofre compartilhado ainda não conferido ("não conferido"). O JSON ganha `own` (a chave
+  do cofre foi concedida pela sua própria chave) e `pinned` (a chave do dono está fixada neste aparelho).
+- O JSON do `vault trust` tem sempre `vault_id`, `fingerprint`, `changed`, `own` e `pinned`.
+
+**Fixações antigas continuam valendo.** Num aparelho que já usava um cofre compartilhado, a CLI até 0.5.x fixou a
+chave do dono no primeiro uso, sem conferir. Essa fixação segue valendo e o cofre abre como antes. Para conferi-la,
+peça a impressão inteira ao dono e rode `coffre vault trust COFRE --fingerprint "<impressão>"`: sai com 10 se a
+fixada não for a mesma.
+
+A CLI até 0.5.x continua confiando no primeiro uso e aceitando os 4 caracteres. Atualize.
+
 ## 0.5.0
 
 ### `coffre import`

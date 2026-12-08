@@ -282,22 +282,41 @@ pub fn compute_fingerprint_from_envelopes(enc_pub_env: &str, sign_pub_env: &str)
     Ok(compute_fingerprint(&enc_pub, &sign_pub))
 }
 
-/// Checks the last 4 hexadecimal digits of the fingerprint in constant time.
-pub fn verify_fingerprint_last4(fingerprint: &str, typed_last4: &str) -> bool {
-    let clean_fp: String = fingerprint
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace() && *c != '-')
+/// Fingerprint without separators and in lowercase. Drops what chat apps and documents paste
+/// around or between the groups: whitespace (including non-breaking spaces), hyphens and dashes,
+/// zero-width characters and direction marks. Any other character stays, so it can only make the
+/// comparison fail.
+fn normalized_fingerprint(s: &str) -> String {
+    s.chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '-' | '\u{2010}'..='\u{2015}'
+                        | '\u{2212}'
+                        | '\u{200B}'..='\u{200F}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2060}'
+                        | '\u{2066}'..='\u{2069}'
+                        | '\u{FEFF}'
+                )
+        })
         .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let clean_in: String = typed_last4
-        .trim()
-        .chars()
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if clean_fp.len() != 32 || clean_in.len() != 4 {
-        return false;
+        .collect()
+}
+
+/// Whether two fingerprints are the same whole fingerprint. Use it to check what a person typed or
+/// pasted against the computed one: both must have 32 hexadecimal characters after dropping
+/// separators (spaces, hyphens), case-insensitive. Fewer characters (such as the last 4, which a
+/// compromised server forges in seconds by generating keys) never match. Compared in constant
+/// time; the fingerprints are public, so only the final comparison needs to be.
+pub fn fingerprints_match(a: &str, b: &str) -> bool {
+    let whole = |s: &str| {
+        let n = normalized_fingerprint(s);
+        (n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit())).then_some(n)
+    };
+    match (whole(a), whole(b)) {
+        (Some(na), Some(nb)) => bool::from(na.as_bytes().ct_eq(nb.as_bytes())),
+        _ => false,
     }
-    clean_fp.as_bytes()[28..32]
-        .ct_eq(clean_in.as_bytes())
-        .into()
 }

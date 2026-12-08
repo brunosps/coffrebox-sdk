@@ -52,8 +52,8 @@ The language preference (`users.locale` and, in the browser, the `coffrebox_lang
 | **Leaked master password (phishing, reuse, shoulder surfing)** | The authenticator app is mandatory: without its code (or a single-use recovery code) the right password neither opens a session nor returns the keyset. |
 | **Malicious server moving items between places or versions** | Every XChaCha20-Poly1305 ciphertext binds `vault_id`, `item_id`, `item_version` and `key_version` in the **AAD**. Moving a ciphertext to another item, vault or version breaks the Poly1305 tag. |
 | **Malicious server injecting, hiding or rolling back items (CLI and SDKs)** | Every write produces a **canonical manifest** with a monotonic `revision`, the `key_version` and the `SHA-256` of each encrypted item, signed with Ed25519 by an authorized member. The SDKs, the CLI and the web vault refuse any item outside the signed manifest. The SDKs refuse a `revision` lower than the one already stored in the local cache; the CLI and the web vault keep, per vault, the highest `revision`, `roster_version` and `key_version` seen (including their own writes) and refuse lower values (*rollback* protection, §5.6). |
-| **Malicious server swapping the VK envelope for one keyed by the attacker** | The HPKE envelope of the VK comes with an Ed25519 signature from whoever granted the access, checked against an anchor that **never comes from the server**: the `owner_sign_pk` embedded in the application token, the person's own key (own vault) or the owner's key pinned on first use (shared vault). See §5.6. |
-| **Malicious server swapping a vault owner's key** | The CLI and the web vault keep, per `vault_id`, the owner key seen on first use and refuse any change until the person checks the new fingerprint through another channel. See §5.6. |
+| **Malicious server swapping the VK envelope for one keyed by the attacker** | The HPKE envelope of the VK comes with an Ed25519 signature from whoever granted the access, checked against an anchor that **never comes from the server**: the `owner_sign_pk` embedded in the application token, the person's own key (own vault) or the owner's key pinned after the person typed the owner's whole fingerprint (shared vault). See §5.6. |
+| **Malicious server presenting another owner or swapping a vault owner's key** | On a device without state, a shared vault stays locked until the person types the owner's **whole** fingerprint, received through another channel. The CLI, the web vault and the extension keep, per `vault_id`, the verified key and refuse any change until the person types the new whole fingerprint. See §5.6. |
 | **Authorization bug in the API between applications** | Isolation between applications is **cryptographic**, not only logical: the VK of vault B is sealed with HPKE only to the public keys of that vault's members and applications. Even if a server bug handed vault B's snapshot to application A, application A has no X25519 private key able to open the envelope. |
 
 ### 2.2 What Coffrebox does NOT protect against
@@ -219,7 +219,11 @@ is the client-side master-password policy (§4.4) and heavy Argon2id.
   ```text
   a1b2 c3d4 e5f6 0718 293a 4b5c 6d7e 8f90
   ```
-  Used to confirm members' identities out of band (CLI and web vault).
+  Used to confirm identities out of band: the owner of a shared vault (§5.6) and a new member
+  (§5.4). The check always takes the **whole** fingerprint (`coffrebox_core::keys::fingerprints_match`):
+  32 hexadecimal characters, ignoring spaces, hyphens and case, compared in constant time. A part
+  of it is never enough: a compromised server generates in seconds a key whose fingerprint ends
+  with the same 4 characters (about 65 thousand attempts).
 
 ### 4.4 Master-password policy (client side)
 
@@ -510,9 +514,10 @@ The VK is sealed individually to each member (`recipient_id = user_id`) and each
   - **Who changes the roster:** only the owner, because the signature is theirs. The server, the
     CLI and the web vault refuse to confirm or remove members and to create or revoke applications
     when the caller is not the owner.
-  - **New member:** the fingerprint shown and checked (last 4 characters) is computed in the client
-    from the keys that are about to be sealed to and listed in the roster; a fingerprint sent by
-    the server is only used to warn about a mismatch. The role comes from the local record made at
+  - **New member:** the owner types the **whole** fingerprint the member sent through another
+    channel, and it must match the one computed in the client from the keys that are about to be
+    sealed to and listed in the roster (§4.3). The computed fingerprint is not shown before the
+    check (§5.6), and the one sent by the server takes no part in it. The role comes from the local record made at
     invite time, never from the server's invite list.
   - **`roster_version`** only grows: the server refuses to store an equal or lower version, and
     clients keep the highest version seen (§5.6).
@@ -548,15 +553,37 @@ used to verify the snapshot always comes from the client
 
 1. **Own vault** (`owner_user_id` is the person's own account): the anchor is the person's own
    Ed25519 key, derived locally from the session keyset. A snapshot that says "this vault is
-   yours" but is signed by another key is refused immediately, without TOFU.
-2. **Shared vault** (`owner_user_id` is another account): trust on first use (*TOFU*). On the first
-   read the client pins a `VaultPin` with `owner_user_id`, `owner_sign_public_key` and the owner's
-   fingerprint (computed from the owner's entry in the `MemberRoster`) and asks the person to check
-   those digits with the owner. From then on:
-   - a different key or a different `owner_user_id` for the same `vault_id` raises
-     `OwnerKeyChanged` with both fingerprints, and nothing is read or written;
-   - the change is only accepted when the person types the last 4 characters of the **received**
-     fingerprint (an explicit trust command in the CLI; a seal-colored alert in the web vault).
+   yours" but is signed by another key is refused immediately. An own vault needs no check.
+2. **Shared vault** (`owner_user_id` is another account): the owner's whole fingerprint is checked
+   before the first use.
+   - **Locked:** without a `VaultPin` for the vault (new device or cleared state),
+     `verify_vault_for_user` returns `TrustRequired { owner_user_id }` before opening the VK, and
+     no item is decrypted or written (only the vault name, for the list; see below). In the WASM the error arrives as
+     `[TRUST_REQUIRED] {"owner_user_id":"…"}`.
+   - **Check:** the person types or pastes the whole fingerprint the owner sent through another
+     channel, and the client passes it as `accept_owner_fingerprint`. The core compares it (§4.3)
+     with the presented fingerprint, computed from the owner's entry in the `MemberRoster` signed
+     by the presented key. If it matches, the client pins a `VaultPin` with `owner_user_id`,
+     `owner_sign_public_key` and the owner's fingerprint. If it does not match, the vault stays
+     locked (`TrustRequired`).
+   - **Once pinned:** a different key or a different `owner_user_id` for the same `vault_id` raises
+     `OwnerKeyChanged { pinned }`, with the fingerprint already pinned, and nothing is read or
+     written (in the WASM, `[OWNER_CHANGED] {"pinned":"…"}`). The change is only accepted when the
+     person types the new **whole** fingerprint, received from the owner through another channel
+     (an explicit trust command in the CLI; a seal-colored alert in the web vault).
+   - **Nothing to copy from the screen:** the fingerprint to be checked (the one the server
+     presents, the owner's new key or a pending member's) never leaves the core. The errors do not
+     carry it and the WASM does not export it, so no client shows it before the check. The client
+     asks for the one that came through the other channel; once verified, the pinned fingerprint
+     may be shown.
+   - **Name of a locked vault:** the vault list decrypts names with the key of whoever granted
+     access, which the server points to, before the check. The name is shown marked as not verified
+     ("Owner not verified yet") and only helps the person recognize it. The mark does not use the
+     role the server reports: a vault is the person's own when its key was granted by the account's
+     own key (signature checked in the list), and verified when the local `TrustStore` pins it
+     (`pinned_vault_ids` in the WASM). A compromised server can put any text in a
+     forged vault's name, including a fake fingerprint, as it can in the owner's e-mail; that is
+     why the check uses only the fingerprint received from the owner.
 3. **Roster consistent with the anchor:** the `MemberRoster` must have exactly one `owner`, who
    must be the snapshot's `owner_user_id`, whose `sign_pub` must equal the anchor, and it must
    include the person's own account. A shared vault without a signed `MemberRoster` is refused.
@@ -569,18 +596,36 @@ used to verify the snapshot always comes from the client
 - **Web vault:** `localStorage["cfb_trust_<user_id>"]` holds the encrypted `TrustStore`
   (`cfb1.trust.<b64url(nonce_24B || ct)>`, `XChaCha20-Poly1305` with key
   `HKDF-SHA256(salt = user_id, ikm = sign_seed || enc_sk, info = "coffrebox/v1/local-trust-state")`
-  and AAD `"coffrebox/v1/local-trust-state" || user_id`). If the browser clears that storage, the
-  next access is a first use again.
+  and AAD `"coffrebox/v1/local-trust-state" || user_id`). If the browser clears that storage,
+  every shared vault is locked again until it is checked.
 - **Browser extension:** `storage.local["cfb_trust_<user_id>"]` holds the same encrypted
-  `TrustStore` (`cfb1.trust.`), produced by the same WASM. The extension does not offer the
-  4-character confirmation: a vault whose owner key changed (`[OWNER_CHANGED]`), that was rolled
-  back (`[ROLLBACK]`) or that does not verify is neither shown nor used, and the popup asks the
-  person to check it in the web vault. Removing the extension deletes the state (the next access
-  is a first use again).
+  `TrustStore` (`cfb1.trust.`), produced by the same WASM. From 0.2.0 on, a vault not verified yet shows
+  up in the popup with **Verify**, which opens the same whole-fingerprint check. The extension does not accept an
+  owner key change: a vault whose owner key changed (`[OWNER_CHANGED]`), that was rolled back
+  (`[ROLLBACK]`) or that does not verify is neither shown nor used, and the popup asks the person
+  to check it in the web vault. Removing the extension deletes the state, and shared vaults are
+  locked again.
 
-**Known limit:** on a new device (or with the state cleared), the first access to a shared vault
-trusts whatever the server presents. That is why the first use shows the owner's fingerprint,
-which must be checked outside the system.
+**Check rule (CLI 0.6.0, extension 0.2.0 and the web vault of the same release).** Before it, the
+first access to a shared vault on a new device trusted whatever the server presented, and an owner
+key change or a member confirmation asked only for the last 4 characters. Now:
+- **Server presenting another owner on first use:** the fingerprint the person got from the real
+  owner does not match the presented key's, and the vault stays locked. That also holds for a key
+  forged with the same last 4 characters.
+- **Reading and writing before the check:** refused. Verification stops at `TrustRequired` before
+  opening the VK, and every write path goes through the same verification.
+- **Wrong fingerprint typed:** refused, on first use (`TrustRequired`), on an owner key change
+  (`OwnerKeyChanged`) and on a member confirmation. A part of the fingerprint, such as its last 4
+  characters, never matches.
+
+The check only protects when the fingerprint comes from the owner through a channel the server
+does not control (in person, by phone or through a messenger), and when the owner takes it from a
+trusted client: the CLI (`coffre vault trust` on their own vault) or the unlocked web vault, within
+the limit in §2.2. Pins made before this rule (silent first use by the CLI up to 0.5.x, the
+extension up to 0.1.x and the previous web vault) remain valid; to check one, compare the pinned
+fingerprint, shown by `coffre vault trust` and the vault Settings, with the owner's. Older clients (CLI up to 0.5.x and
+extension up to 0.1.x) still trust on first use silently and accept the 4 characters; update
+them.
 
 ### 5.7 Browser extension: session, autofill and saved logins
 

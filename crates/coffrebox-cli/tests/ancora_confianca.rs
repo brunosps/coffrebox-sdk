@@ -121,7 +121,7 @@ async fn ataque_vault_proprio_forjado_nao_recebe_segredo_no_set() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_do_primeiro_uso() {
+async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_da_conferencia() {
     let srv = FakeServer::start().await;
     let dona = Persona::new("dona@ficticio.local");
     let membro = Persona::new("membro@ficticio.local");
@@ -153,7 +153,21 @@ async fn ataque_troca_da_chave_do_dono_em_vault_compartilhado_e_recusada_depois_
     };
     srv.route("GET", &snapshot_path(vault_id), 200, legitimo.json());
 
-    // Primeiro uso: a CLI fixa a chave da dona (TOFU) e lê normalmente.
+    // Primeiro uso: o membro confere a impressão inteira da dona, e a CLI fixa a chave dela.
+    let conferido = coffre(
+        &[
+            "vault",
+            "trust",
+            &vault_id.to_string(),
+            "--fingerprint",
+            &dona.keys.fingerprint(),
+        ],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert!(conferido.ok, "{}", conferido.stderr);
     let primeiro = coffre(
         &["get", "--reveal", &vault_id.to_string(), "API_KEY"],
         None,
@@ -379,6 +393,16 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
     srv.route("GET", &snapshot_path(vault_id), 200, antes.json());
     let id = vault_id.to_string();
     assert!(
+        coffre(
+            &["vault", "trust", &id],
+            Some(&format!("{}\n", dona.keys.fingerprint())),
+            &sess,
+            &home
+        )
+        .await
+        .ok
+    );
+    assert!(
         coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home)
             .await
             .ok
@@ -417,37 +441,349 @@ async fn troca_da_chave_do_dono_so_vale_depois_de_confirmacao_explicita() {
         &nova_chave_da_dona.keys.enc_public_bytes(),
         &nova_chave_da_dona.keys.sign_public_bytes(),
     );
-    let last4 = &nova_fp[nova_fp.len() - 4..];
-    let errado = if last4 == "0000" { "ffff" } else { "0000" };
-
-    let negado = coffre(
-        &["vault", "trust", &id],
-        Some(&format!("{errado}\n")),
-        &sess,
-        &home,
-    )
-    .await;
-    assert!(!negado.ok, "confiar com dígitos errados precisa falhar");
-    assert!(
-        !coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home)
-            .await
-            .ok
-    );
+    // Os 4 últimos caracteres da chave nova e a impressão antiga da dona não bastam.
+    let antiga_fp = dona.keys.fingerprint();
+    for errada in [&nova_fp[nova_fp.len() - 4..], antiga_fp.as_str()] {
+        let negado = coffre(
+            &["vault", "trust", &id],
+            Some(&format!("{errada}\n")),
+            &sess,
+            &home,
+        )
+        .await;
+        assert_eq!(negado.code, Some(10), "{}", negado.stderr);
+        // A impressão nova não aparece antes da conferência.
+        assert!(!negado.stderr.contains(&nova_fp), "{}", negado.stderr);
+        assert!(
+            !coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home)
+                .await
+                .ok
+        );
+    }
 
     let aceito = coffre(
         &["vault", "trust", &id],
-        Some(&format!("{last4}\n")),
+        Some(&format!("{}\n", nova_fp.to_uppercase())),
         &sess,
         &home,
     )
     .await;
     assert!(
         aceito.ok,
-        "confiar com os dígitos certos falhou: {}",
+        "confiar com a impressão inteira falhou: {}",
         aceito.stderr
     );
 
     let lido = coffre(&["get", "--reveal", &id, "TOKEN"], None, &sess, &home).await;
     assert!(lido.ok, "{}", lido.stderr);
     assert_eq!(lido.stdout.trim(), "depois");
+}
+
+/// Cofre compartilhado de `dona` com `membro`, como o servidor o entrega ao membro.
+fn compartilhado<'a>(
+    dona: &'a Persona,
+    membro: &'a Persona,
+    vault_id: uuid::Uuid,
+    vk: &'a VaultKey,
+) -> SnapSpec<'a> {
+    SnapSpec {
+        vault_id,
+        owner_user_id: dona.id,
+        owner_signer: &dona.keys,
+        roster: Some(vec![
+            dona.roster_entry(VaultRole::Owner),
+            membro.roster_entry(VaultRole::Editor),
+        ]),
+        roster_version: 2,
+        roster_apps: vec![],
+        writer: (dona.id, &dona.keys),
+        grantor: (dona.id, &dona.keys),
+        recipient: (membro.id, &membro.keys),
+        vk,
+        key_version: 1,
+        revision: 3,
+        items: vec![(new_id(), 1, "API_KEY", "valor-ficticio")],
+        arquivos: vec![],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cofre_compartilhado_nao_conferido_sai_com_10_sem_ler_nem_gravar() {
+    let srv = FakeServer::start().await;
+    let dona = Persona::new("dona@ficticio.local");
+    let membro = Persona::new("membro@ficticio.local");
+    let home = temp_dir("ancora-trancado");
+    let sess = home.join("session.json");
+    write_session(&sess, &srv.url, &membro);
+    let vault_id = new_id();
+    let vk = VaultKey::generate().unwrap();
+    srv.route(
+        "GET",
+        &snapshot_path(vault_id),
+        200,
+        compartilhado(&dona, &membro, vault_id, &vk).json(),
+    );
+    let id = vault_id.to_string();
+
+    let casos: [(&[&str], Option<&str>); 4] = [
+        (&["ls", &id], None),
+        (&["get", "--reveal", &id, "API_KEY"], None),
+        (&["set", &id, "NOVA"], Some("valor-novo-ficticio")),
+        (&["run", "--vault", &id, "--", "true"], None),
+    ];
+    for (args, entrada) in casos {
+        let r = coffre(args, entrada, &sess, &home).await;
+        assert_eq!(r.code, Some(10), "{args:?}: {}", r.stderr);
+        assert!(r.stdout.trim().is_empty(), "{args:?}: {}", r.stdout);
+        assert!(
+            r.stderr.contains("ainda não foi conferido") && r.stderr.contains("coffre vault trust"),
+            "{args:?}: {}",
+            r.stderr
+        );
+        assert!(!r.stderr.contains(&dona.keys.fingerprint()), "{}", r.stderr);
+        assert!(!r.stderr.contains("valor-ficticio"), "{}", r.stderr);
+    }
+    let posts: Vec<_> = srv
+        .captured()
+        .into_iter()
+        .filter(|c| c.method != "GET")
+        .collect();
+    assert!(
+        posts.is_empty(),
+        "a CLI gravou num cofre trancado: {posts:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vault_trust_so_abre_com_a_impressao_inteira_da_dona() {
+    let srv = FakeServer::start().await;
+    let dona = Persona::new("dona@ficticio.local");
+    let membro = Persona::new("membro@ficticio.local");
+    let home = temp_dir("ancora-trust-inteira");
+    let sess = home.join("session.json");
+    write_session(&sess, &srv.url, &membro);
+    let vault_id = new_id();
+    let vk = VaultKey::generate().unwrap();
+    srv.route(
+        "GET",
+        &snapshot_path(vault_id),
+        200,
+        compartilhado(&dona, &membro, vault_id, &vk).json(),
+    );
+    srv.route(
+        "GET",
+        &format!("/api/v1/vaults/{vault_id}/members"),
+        200,
+        json!({ "members": [
+            { "user_id": dona.id, "email": "dona@ficticio.local", "role": "owner" },
+            { "user_id": membro.id, "email": "membro@ficticio.local", "role": "editor" },
+        ] }),
+    );
+    let id = vault_id.to_string();
+    let real = dona.keys.fingerprint();
+
+    // Errada, só os 4 últimos caracteres ou a do próprio membro: continua trancado.
+    let propria = membro.keys.fingerprint();
+    for errada in [&real[real.len() - 4..], propria.as_str(), "nao sei"] {
+        let r = coffre(
+            &["vault", "trust", &id],
+            Some(&format!("{errada}\n")),
+            &sess,
+            &home,
+        )
+        .await;
+        assert_eq!(r.code, Some(10), "{}", r.stderr);
+        assert!(r.stderr.contains("dona@ficticio.local"), "{}", r.stderr);
+        // A impressão esperada nunca aparece antes da conferência.
+        assert!(!r.stderr.contains(&real), "{}", r.stderr);
+        assert!(!r.stdout.contains(&real), "{}", r.stdout);
+        let lido = coffre(&["get", "--reveal", &id, "API_KEY"], None, &sess, &home).await;
+        assert_eq!(lido.code, Some(10), "{}", lido.stderr);
+    }
+    let r = coffre(
+        &[
+            "vault",
+            "trust",
+            &id,
+            "--fingerprint",
+            &real[real.len() - 4..],
+        ],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert_eq!(r.code, Some(10), "{}", r.stderr);
+
+    // A inteira, colada com hífens e maiúsculas, abre e fixa.
+    let r = coffre(
+        &[
+            "vault",
+            "trust",
+            &id,
+            "--fingerprint",
+            &real.replace(' ', "-").to_uppercase(),
+        ],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert!(r.ok, "{}", r.stderr);
+    let lido = coffre(&["get", "--reveal", &id, "API_KEY"], None, &sess, &home).await;
+    assert!(lido.ok, "{}", lido.stderr);
+    assert_eq!(lido.stdout.trim(), "valor-ficticio");
+
+    // Conferido: o `vault trust` de novo não pede nada.
+    let r = coffre(&["--json", "vault", "trust", &id], None, &sess, &home).await;
+    assert!(r.ok, "{}", r.stderr);
+    let d: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert_eq!(d["changed"], false);
+    assert_eq!(d["pinned"], true);
+    assert_eq!(d["own"], false);
+    assert_eq!(d["fingerprint"], real);
+
+    // Num cofre que já abre, uma impressão errada passada por script continua sendo recusada.
+    let r = coffre(
+        &["vault", "trust", &id, "--fingerprint", &propria],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert_eq!(r.code, Some(10), "{}", r.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vault_trust_em_json_com_impressao_errada_nao_mostra_a_esperada() {
+    let srv = FakeServer::start().await;
+    let dona = Persona::new("dona@ficticio.local");
+    let membro = Persona::new("membro@ficticio.local");
+    let home = temp_dir("ancora-trust-json");
+    let sess = home.join("session.json");
+    write_session(&sess, &srv.url, &membro);
+    let vault_id = new_id();
+    let vk = VaultKey::generate().unwrap();
+    srv.route(
+        "GET",
+        &snapshot_path(vault_id),
+        200,
+        compartilhado(&dona, &membro, vault_id, &vk).json(),
+    );
+    let real = dona.keys.fingerprint();
+    let r = coffre(
+        &[
+            "--json",
+            "vault",
+            "trust",
+            &vault_id.to_string(),
+            "--fingerprint",
+            &membro.keys.fingerprint(),
+        ],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert_eq!(r.code, Some(10), "{}", r.stderr);
+    assert!(!r.stdout.contains(&real), "{}", r.stdout);
+    assert!(!r.stderr.contains(&real), "{}", r.stderr);
+
+    // Sem impressão nenhuma (entrada vazia fora do terminal): recusa com a dica do --fingerprint.
+    let r = coffre(
+        &["vault", "trust", &vault_id.to_string()],
+        Some(""),
+        &sess,
+        &home,
+    )
+    .await;
+    assert_eq!(r.code, Some(10), "{}", r.stderr);
+    assert!(r.stderr.contains("--fingerprint"), "{}", r.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vault_trust_no_proprio_cofre_mostra_a_impressao_da_conta() {
+    let (_srv, home, id) = cofre_da_dona("ancora-trust-proprio", &[("K", "v")], |_| {}).await;
+    let sess = home.join("session.json");
+    let r = coffre(&["--json", "vault", "trust", &id], None, &sess, &home).await;
+    assert!(r.ok, "{}", r.stderr);
+    let d: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert_eq!(d["own"], true);
+    let fp = d["fingerprint"].as_str().unwrap();
+    assert_eq!(fp.replace(' ', "").len(), 32);
+
+    let r = coffre(&["vault", "trust", &id], None, &sess, &home).await;
+    assert!(r.ok, "{}", r.stderr);
+    assert!(r.stdout.contains(fp), "{}", r.stdout);
+
+    let outra = Persona::new("outra@ficticio.local").keys.fingerprint();
+    let r = coffre(
+        &["vault", "trust", &id, "--fingerprint", &outra],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert_eq!(r.code, Some(10), "{}", r.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vault_ls_marca_o_cofre_compartilhado_nao_conferido() {
+    let srv = FakeServer::start().await;
+    let dona = Persona::new("dona@ficticio.local");
+    let membro = Persona::new("membro@ficticio.local");
+    let home = temp_dir("ancora-ls-trancado");
+    let sess = home.join("session.json");
+    write_session(&sess, &srv.url, &membro);
+    let vault_id = new_id();
+    let vk = VaultKey::generate().unwrap();
+    let snap = compartilhado(&dona, &membro, vault_id, &vk).build();
+    srv.route(
+        "GET",
+        &snapshot_path(vault_id),
+        200,
+        serde_json::to_value(&snap).unwrap(),
+    );
+    srv.route(
+        "GET",
+        "/api/v1/vaults",
+        200,
+        json!({ "vaults": [{
+            "vault_id": vault_id,
+            "kind": "team",
+            "role": "editor",
+            "key_version": 1,
+            "current_revision": 3,
+            "encrypted_meta": snap.encrypted_meta,
+            "sealed_vk": snap.recipient.sealed_vk,
+            "vk_sig": snap.recipient.vk_sig,
+            "grantor_sign_public_key": dona.keys.sign_public_envelope(),
+        }] }),
+    );
+
+    let r = coffre(&["--json", "vault", "ls"], None, &sess, &home).await;
+    assert!(r.ok, "{}", r.stderr);
+    let d: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert_eq!(d["vaults"][0]["pinned"], false);
+    assert_eq!(d["vaults"][0]["own"], false);
+    let r = coffre(&["vault", "ls"], None, &sess, &home).await;
+    assert!(r.stdout.contains("não conferido"), "{}", r.stdout);
+
+    let conferido = coffre(
+        &[
+            "vault",
+            "trust",
+            &vault_id.to_string(),
+            "--fingerprint",
+            &dona.keys.fingerprint(),
+        ],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert!(conferido.ok, "{}", conferido.stderr);
+    let r = coffre(&["--json", "vault", "ls"], None, &sess, &home).await;
+    let d: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert_eq!(d["vaults"][0]["pinned"], true);
 }

@@ -48,12 +48,21 @@ impl From<WasmError> for JsValue {
 #[allow(dead_code)]
 pub(crate) fn map_err(err: CoreError) -> WasmError {
     let tag = match &err {
-        CoreError::OwnerKeyChanged { pinned, presented } => {
-            // JavaScript shows both fingerprints in the alert and only accepts the new one after
-            // the person types its last 4 characters.
+        CoreError::OwnerKeyChanged { pinned } => {
+            // Only the fingerprint already verified on this device. JavaScript asks for the new
+            // whole fingerprint, received from the owner, and passes it as
+            // `accept_owner_fingerprint`; the core compares it with the presented one.
             return WasmError::msg(format!(
                 "[OWNER_CHANGED] {}",
-                serde_json::json!({ "pinned": pinned, "presented": presented })
+                serde_json::json!({ "pinned": pinned })
+            ));
+        }
+        CoreError::TrustRequired { owner_user_id } => {
+            // Shared vault not verified in this browser: nothing was decrypted. JavaScript asks
+            // for the owner's whole fingerprint and passes it as `accept_owner_fingerprint`.
+            return WasmError::msg(format!(
+                "[TRUST_REQUIRED] {}",
+                serde_json::json!({ "owner_user_id": owner_user_id })
             ));
         }
         CoreError::RollbackDetected => "ROLLBACK",

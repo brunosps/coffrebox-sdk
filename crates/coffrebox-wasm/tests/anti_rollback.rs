@@ -69,7 +69,13 @@ fn web_attack_old_member_list_is_refused() {
         revision: 6,
         items: vec![],
     };
-    let ok = decrypt_user_snapshot(&member.session_json(), &v3.json(), "", None).unwrap();
+    let ok = decrypt_user_snapshot(
+        &member.session_json(),
+        &v3.json(),
+        "",
+        Some(owner.keys.fingerprint()),
+    )
+    .unwrap();
 
     let v2_with_removed = Spec {
         vault_id,

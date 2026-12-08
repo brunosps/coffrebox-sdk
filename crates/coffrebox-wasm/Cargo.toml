@@ -20,7 +20,7 @@ app = []
 people = ["dep:qrcodegen"]
 
 [dependencies]
-coffrebox-core = { path = "../coffrebox-core", version = "0.2.0" }
+coffrebox-core = { path = "../coffrebox-core", version = "0.3.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }

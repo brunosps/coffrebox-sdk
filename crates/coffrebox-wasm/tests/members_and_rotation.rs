@@ -4,9 +4,10 @@
 mod common;
 
 use coffrebox_core::encoding::random_uuid_v4;
+use coffrebox_core::keys::compute_fingerprint_from_envelopes;
 use coffrebox_core::manifest::{MemberRoster, VaultRole};
 use coffrebox_core::vault::{RecipientKind, VaultKey, open_vault_key};
-use coffrebox_wasm::{member_fingerprint, prepare_key_rotation, prepare_member_grant};
+use coffrebox_wasm::{prepare_key_rotation, prepare_member_grant};
 use common::*;
 use uuid::Uuid;
 
@@ -51,7 +52,7 @@ fn web_attack_grant_does_not_copy_server_injected_members_into_the_signed_list()
         &newcomer.keys.enc_public_envelope(),
         &newcomer.keys.sign_public_envelope(),
         "viewer",
-        &fp[fp.len() - 4..],
+        &fp,
     )
     .unwrap();
     let body: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -159,7 +160,7 @@ fn web_grant_checks_the_fingerprint_computed_from_the_sealed_keys() {
     }
     .json();
 
-    // The server hands over the attacker's keys; the owner types the 4 digits the member read out.
+    // The server hands over the attacker's keys; the owner types the fingerprint the member sent.
     let member_fp = member.keys.fingerprint();
     let err = prepare_member_grant(
         &owner.session_json(),
@@ -169,22 +170,13 @@ fn web_grant_checks_the_fingerprint_computed_from_the_sealed_keys() {
         &attacker.keys.enc_public_envelope(),
         &attacker.keys.sign_public_envelope(),
         "editor",
-        &member_fp[member_fp.len() - 4..],
+        &member_fp,
     )
     .expect_err("the grant must refuse keys that do not match the typed fingerprint");
     assert!(
         err.message().starts_with("[FINGERPRINT]"),
         "{}",
         err.message()
-    );
-
-    assert_eq!(
-        member_fingerprint(
-            &member.keys.enc_public_envelope(),
-            &member.keys.sign_public_envelope()
-        )
-        .unwrap(),
-        member_fp
     );
 
     // Whoever is not the owner does not sign the list.
@@ -212,16 +204,75 @@ fn web_grant_checks_the_fingerprint_computed_from_the_sealed_keys() {
     let err = prepare_member_grant(
         &viewer.session_json(),
         &viewer_snap,
-        "",
+        &verified_state(&viewer, &viewer_snap, &owner),
         &member.id.to_string(),
         &member.keys.enc_public_envelope(),
         &member.keys.sign_public_envelope(),
         "viewer",
-        &member_fp[member_fp.len() - 4..],
+        &member_fp,
     )
     .expect_err("only the owner changes the signed list");
     assert!(
         err.message().starts_with("[FORBIDDEN]"),
+        "{}",
+        err.message()
+    );
+}
+
+/// The member's key forged by the server ends with the same 4 characters as the real fingerprint.
+/// The 4 characters used to be enough; the whole fingerprint the member sent is not.
+#[test]
+fn web_attack_member_key_forged_with_the_same_last4_is_refused() {
+    let owner = Persona::fixed(1);
+    let member = Persona::fixed(2);
+    let attacker = Persona::fixed(3);
+    let vk = VaultKey::generate().unwrap();
+    let snap = own_vault(&owner, &vk, random_uuid_v4().unwrap(), 1, vec![]).json();
+
+    let real = member.keys.fingerprint();
+    let forged_enc = forged_enc_pub_with_same_last4(&attacker.keys.sign_public_bytes(), &real);
+    let forged =
+        compute_fingerprint_from_envelopes(&forged_enc, &attacker.keys.sign_public_envelope())
+            .unwrap();
+    assert_eq!(forged[forged.len() - 4..], real[real.len() - 4..]);
+
+    for typed in [
+        real.as_str(),
+        &real[real.len() - 4..],
+        &forged[forged.len() - 4..],
+    ] {
+        let err = prepare_member_grant(
+            &owner.session_json(),
+            &snap,
+            "",
+            &member.id.to_string(),
+            &forged_enc,
+            &attacker.keys.sign_public_envelope(),
+            "editor",
+            typed,
+        )
+        .expect_err("a key forged with the same last 4 characters must be refused");
+        assert!(
+            err.message().starts_with("[FINGERPRINT]"),
+            "{}",
+            err.message()
+        );
+    }
+
+    // The real keys with only the last 4 characters are refused too.
+    let err = prepare_member_grant(
+        &owner.session_json(),
+        &snap,
+        "",
+        &member.id.to_string(),
+        &member.keys.enc_public_envelope(),
+        &member.keys.sign_public_envelope(),
+        "editor",
+        &real[real.len() - 4..],
+    )
+    .expect_err("the last 4 characters are no longer enough");
+    assert!(
+        err.message().starts_with("[FINGERPRINT]"),
         "{}",
         err.message()
     );

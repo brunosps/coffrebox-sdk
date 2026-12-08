@@ -43,7 +43,7 @@ mod tests {
     use crate::error::CoreError;
     use crate::item::{ItemPayload, decrypt_item, encrypt_item};
     use crate::kdf::{KdfParams, derive_account_keys};
-    use crate::keys::{UserKeyset, verify_fingerprint_last4};
+    use crate::keys::{UserKeyset, fingerprints_match};
     use crate::manifest::{
         ManifestItemEntry, MemberRoster, RosterMember, VaultManifest, VaultRole,
     };
@@ -129,9 +129,8 @@ mod tests {
         );
 
         let fp = keyset.fingerprint();
-        let last4 = &fp[fp.len() - 4..];
-        assert!(verify_fingerprint_last4(&fp, &last4.to_uppercase()));
-        assert!(!verify_fingerprint_last4(&fp, "zzzz"));
+        assert!(fingerprints_match(&fp, &fp.to_uppercase()));
+        assert!(!fingerprints_match(&fp, &fp[fp.len() - 4..]));
     }
 
     #[test]

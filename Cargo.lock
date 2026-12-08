@@ -577,7 +577,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "coffrebox"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "coffrebox-core",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "coffrebox-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "coffrebox-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",

@@ -116,6 +116,20 @@ async fn ataque_lista_de_membros_antiga_reabilita_editor_removido() {
         arquivos: vec![],
     };
     srv.route("GET", &snapshot_path(vault_id), 200, atual.json());
+    let conferido = coffre(
+        &[
+            "vault",
+            "trust",
+            &id,
+            "--fingerprint",
+            &dona.keys.fingerprint(),
+        ],
+        None,
+        &sess,
+        &home,
+    )
+    .await;
+    assert!(conferido.ok, "{}", conferido.stderr);
     let r = coffre(&["get", "--reveal", &id, "PIX_CHAVE"], None, &sess, &home).await;
     assert!(r.ok, "{}", r.stderr);
 

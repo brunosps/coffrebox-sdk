@@ -225,6 +225,7 @@ pub async fn cofre_da_dona(
 
 pub struct CliRun {
     pub ok: bool,
+    pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
@@ -261,6 +262,7 @@ pub async fn coffre(args: &[&str], stdin: Option<&str>, session: &Path, home: &P
     let out = child.wait_with_output().await.unwrap();
     CliRun {
         ok: out.status.success(),
+        code: out.status.code(),
         stdout: String::from_utf8_lossy(&out.stdout).to_string(),
         stderr: String::from_utf8_lossy(&out.stderr).to_string(),
     }

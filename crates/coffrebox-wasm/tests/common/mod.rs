@@ -28,6 +28,14 @@ impl Persona {
         }
     }
 
+    /// Fixed keys, so the search for a forged key always takes the same number of attempts.
+    pub fn fixed(seed: u8) -> Self {
+        Self {
+            id: Uuid::from_u128(u128::from(seed) + 1),
+            keys: UserKeyset::from_raw([seed; 32], [seed.wrapping_add(128); 32]),
+        }
+    }
+
     pub fn session_json(&self) -> String {
         serde_json::json!({
             "user_id": self.id,
@@ -172,4 +180,33 @@ pub fn entry(p: &Persona, role: VaultRole) -> RosterMember {
         sign_pub: p.keys.sign_public_envelope(),
         user_id: p.id,
     }
+}
+
+/// Trust state of `p` after typing the whole fingerprint of the vault owner (`owner`), as a person
+/// does on a new browser before using a shared vault.
+pub fn verified_state(p: &Persona, snapshot_json: &str, owner: &Persona) -> String {
+    let out = coffrebox_wasm::decrypt_user_snapshot(
+        &p.session_json(),
+        snapshot_json,
+        "",
+        Some(owner.keys.fingerprint()),
+    )
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    v["trust_state"].as_str().unwrap().to_string()
+}
+
+/// What a compromised server does in seconds: grinds an encryption key so that the fingerprint,
+/// together with `sign_pub`, ends with the same 4 characters as `target`.
+pub fn forged_enc_pub_with_same_last4(sign_pub: &[u8; 32], target: &str) -> String {
+    let last4 = &target[target.len() - 4..];
+    for i in 0u64.. {
+        let mut enc = [0u8; 32];
+        enc[..8].copy_from_slice(&i.to_le_bytes());
+        let fp = coffrebox_core::keys::compute_fingerprint(&enc, sign_pub);
+        if fp.ends_with(last4) && fp != target {
+            return coffrebox_core::keys::encode_x25519_pub(&enc);
+        }
+    }
+    unreachable!()
 }

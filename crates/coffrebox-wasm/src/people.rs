@@ -8,7 +8,7 @@ use coffrebox_core::item::{ItemPayload, decrypt_item, encrypt_item};
 use coffrebox_core::kdf::{KdfParams, Kek, derive_account_keys};
 use coffrebox_core::keys::{
     UserKeyset, compute_fingerprint_from_envelopes, decode_ed25519_pub, decode_x25519_pub,
-    verify_fingerprint_last4,
+    fingerprints_match,
 };
 use coffrebox_core::manifest::{
     ManifestItemEntry, MemberRoster, RosterApp, RosterMember, VaultManifest, VaultRole,
@@ -242,9 +242,13 @@ pub fn decrypt_vault_list(session_json: &str, vaults_json: &str) -> Result<Strin
             &entry.encrypted_meta,
         )
         .map_err(map_err)?;
+        // Chave concedida pela própria chave da conta (assinatura já conferida acima): o cofre é
+        // da pessoa, e não um compartilhado por conferir. O servidor não forja isso.
+        let own = grantor_pk == keyset.sign_public_bytes();
         out.push(serde_json::json!({
             "vault_id": entry.vault_id,
             "nome": meta.nome,
+            "own": own,
             "kind": entry.kind,
             "role": entry.role,
             "key_version": entry.key_version,
@@ -267,8 +271,9 @@ fn open_trust_store(
     }
 }
 
-/// Opens the trust state stored by the browser (`""` on first use) and verifies the snapshot
-/// against the **local** anchor. Never uses the owner key that came from the server as the anchor.
+/// Opens the trust state stored by the browser (`""` when there is none) and verifies the
+/// snapshot against the **local** anchor. Never uses the owner key that came from the server as
+/// the anchor; a shared vault not verified in this browser fails with `[TRUST_REQUIRED]`.
 fn verify_with_trust_state(
     session: &UnlockedWebSession,
     keyset: &UserKeyset,
@@ -291,9 +296,12 @@ fn verify_with_trust_state(
 
 /// Verifies and decrypts a person's snapshot.
 ///
-/// `trust_state` is the encrypted state returned by the previous call (`""` on first use); the
-/// browser must store the `trust_state` from the response. `accept_owner_fingerprint` is passed
-/// only after the person confirms an owner key change (`[OWNER_CHANGED]`).
+/// `trust_state` is the encrypted state returned by the previous call (`""` when there is none);
+/// the browser must store the `trust_state` from the response. A shared vault not verified in
+/// this browser fails with `[TRUST_REQUIRED] {"owner_user_id"}` before anything is decrypted.
+/// `accept_owner_fingerprint` is the owner's whole fingerprint as the person typed or pasted it,
+/// passed after `[TRUST_REQUIRED]` or `[OWNER_CHANGED]`. The errors never carry the fingerprint
+/// to be checked, so there is nothing to copy from the screen.
 #[wasm_bindgen]
 pub fn decrypt_user_snapshot(
     session_json: &str,
@@ -613,16 +621,6 @@ pub fn decrypt_item_versions(
     serde_json::to_string(&out).map_err(|_| WasmError::msg("[FORMAT] failed to serialize history"))
 }
 
-/// Fingerprint computed locally from the public keys (to show on the confirmation screen; the one
-/// the server reports is not used).
-#[wasm_bindgen]
-pub fn member_fingerprint(
-    enc_public_key: &str,
-    sign_public_key: &str,
-) -> Result<String, WasmError> {
-    compute_fingerprint_from_envelopes(enc_public_key, sign_public_key).map_err(map_err)
-}
-
 /// Stores in the trust state the role chosen when inviting. On confirmation this role is what
 /// counts, not the one the server returns in the invite list.
 #[wasm_bindgen]
@@ -662,9 +660,10 @@ pub fn invite_role(
 
 /// Grants the VK to a new member. Owner only (the list is signed by the owner's key).
 ///
-/// The fingerprint is computed here from the keys that will be sealed and signed, and must end
-/// with the 4 characters the person typed. The next signed list starts only from the list verified
-/// in the snapshot; nothing comes from the server's `/members`.
+/// The fingerprint is computed here from the keys that will be sealed and signed, and must match
+/// the whole fingerprint the person typed (the one the member sent through another channel). The
+/// next signed list starts only from the list verified in the snapshot; nothing comes from the
+/// server's `/members`.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen]
 pub fn prepare_member_grant(
@@ -675,7 +674,7 @@ pub fn prepare_member_grant(
     member_enc_pub: &str,
     member_sign_pub: &str,
     role_str: &str,
-    typed_last4: &str,
+    typed_fingerprint: &str,
 ) -> Result<String, WasmError> {
     let session: UnlockedWebSession = serde_json::from_str(session_json)
         .map_err(|_| WasmError::msg("[FORMAT] invalid session"))?;
@@ -687,9 +686,9 @@ pub fn prepare_member_grant(
 
     let fingerprint =
         compute_fingerprint_from_envelopes(member_enc_pub, member_sign_pub).map_err(map_err)?;
-    if !verify_fingerprint_last4(&fingerprint, typed_last4) {
+    if !fingerprints_match(&fingerprint, typed_fingerprint) {
         return Err(WasmError::msg(
-            "[FINGERPRINT] the last 4 characters do not match the computed fingerprint",
+            "[FINGERPRINT] the typed fingerprint does not match the computed fingerprint",
         ));
     }
 
@@ -927,9 +926,26 @@ pub fn prepare_password_change(
     .map_err(|_| WasmError::msg("[FORMAT] failed to serialize password change"))
 }
 
+/// Ids of the vaults whose owner key is pinned in this browser's trust state (JSON array). Only for
+/// marking the vaults still to be verified in the list: opening a vault always goes through the
+/// verification against the pin.
 #[wasm_bindgen]
-pub fn compute_fingerprint_last4_match(fingerprint: &str, typed: &str) -> bool {
-    verify_fingerprint_last4(fingerprint, typed)
+pub fn pinned_vault_ids(session_json: &str, trust_state: &str) -> Result<String, WasmError> {
+    let session: UnlockedWebSession = serde_json::from_str(session_json)
+        .map_err(|_| WasmError::msg("[FORMAT] invalid session"))?;
+    let keyset = session.to_keyset()?;
+    let store = open_trust_store(&session, &keyset, trust_state)?;
+    let ids: Vec<Uuid> = store.vaults.keys().copied().collect();
+    serde_json::to_string(&ids).map_err(|_| WasmError::msg("[FORMAT] failed to serialize ids"))
+}
+
+/// Whether the member's public keys (as the server shows them now) still have `fingerprint`, the
+/// one confirmed in the signed list. Returns only yes or no: the fingerprint of the keys is never
+/// handed to JavaScript, so no screen can show it before a check.
+#[wasm_bindgen]
+pub fn member_keys_match(enc_public_key: &str, sign_public_key: &str, fingerprint: &str) -> bool {
+    compute_fingerprint_from_envelopes(enc_public_key, sign_public_key)
+        .is_ok_and(|fp| fingerprints_match(&fp, fingerprint))
 }
 
 #[wasm_bindgen]

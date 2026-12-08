@@ -212,7 +212,8 @@ impl Codigo {
             | CoreError::HpkeFailed
             | CoreError::RollbackDetected
             | CoreError::ManifestTampered(_)
-            | CoreError::OwnerKeyChanged { .. } => Codigo::ConfiancaRecusada,
+            | CoreError::OwnerKeyChanged { .. }
+            | CoreError::TrustRequired { .. } => Codigo::ConfiancaRecusada,
         }
     }
 }

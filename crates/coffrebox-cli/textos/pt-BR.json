@@ -21,8 +21,9 @@
     "senha_nova": "Senha mestra nova: ",
     "repetir_senha": "Repita a senha mestra nova: ",
     "confirmar_senha": "Trocar a senha mestra agora? Digite \"sim\" para confirmar: ",
-    "confirmar_fingerprint": "Digite os 4 últimos caracteres hexadecimais para confirmar: ",
-    "confiar": "Só continue se o dono confirmou a nova impressão digital por outro canal.\nDigite os 4 últimos caracteres da impressão digital RECEBIDA para confiar nela: "
+    "confirmar_fingerprint": "Cole ou digite a impressão digital INTEIRA que {email} mandou por outro canal (32 caracteres): ",
+    "confiar": "Só continue se o dono confirmou a troca de chave por outro canal.\nCole ou digite a impressão digital INTEIRA que o dono mandou (32 caracteres): ",
+    "conferir_dono": "Peça a impressão digital à pessoa que você conhece como dona do cofre, por um canal que vocês já usam (pessoalmente, por telefone ou por mensagem), e não por um contato tirado só deste e-mail.\nCole ou digite a impressão digital INTEIRA que ela mandou (32 caracteres): "
   },
   "sessao": {
     "enc_sk": "enc_sk inválida na sessão",
@@ -141,19 +142,16 @@
     "criado": "Vault '{nome}' criado ({vault_id}).",
     "falha_remover": "Falha ao remover vault (HTTP {status}).",
     "removido": "Vault {vault_id} removido.",
-    "linha": "{id}\t{nome}\t{tipo}\tpapel={papel}\trev={revisao}\tkv={versao_chave}"
+    "linha": "{id}\t{nome}\t{tipo}\tpapel={papel}\trev={revisao}\tkv={versao_chave}",
+    "nao_conferido": "não conferido (coffre vault trust)"
   },
   "confianca": {
-    "primeiro_acesso": "Primeiro acesso ao vault compartilhado {vault_id} neste aparelho: a chave do dono foi fixada.",
-    "fingerprint_dono": "  Impressão digital do dono: {fingerprint}",
-    "conferir": "  Confira esses dígitos com o dono por outro canal.",
     "rollback": "ALERTA: o servidor devolveu o vault {vault_id} numa versão mais antiga que a já vista neste aparelho (possível volta no tempo). Nada foi lido nem gravado.",
     "criptografia": "ALERTA: o vault {vault_id} não passou na verificação criptográfica: {other}",
     "mesma_chave": "Nada a confirmar: a chave do dono do vault {vault_id} é a mesma já fixada ({fingerprint}).",
     "chave_mudou": "ALERTA: a chave do dono do vault {vault_id} mudou.",
     "fixada": "  Impressão digital fixada:   {pinned}",
-    "recebida": "  Impressão digital recebida: {presented}",
-    "nao_confere": "Os 4 últimos caracteres não conferem. Nada foi alterado.",
+    "nao_confere": "A impressão digital não confere com a chave apresentada. Nada foi alterado.",
     "nova_chave": "Nova chave do dono fixada para o vault {vault_id}: {presented}",
     "somente_dono": "Somente o dono do vault pode {acao}: a lista de membros e aplicações é assinada pela chave do dono.",
     "ler": "falha ao ler {caminho}",
@@ -161,7 +159,13 @@
     "invalida": "estado de confiança inválido em {caminho}",
     "serializar": "falha ao serializar estado de confiança",
     "gravar": "falha ao gravar {caminho}",
-    "chave_mudou_dica": "ALERTA: a chave do dono do vault {vault_id} mudou.\n  Impressão digital fixada:   {pinned}\n  Impressão digital recebida: {presented}\nNada foi lido nem gravado. Confirme a troca com o dono por outro canal; se ela for legítima, rode `coffre vault trust {vault_id}`."
+    "chave_mudou_dica": "ALERTA: a chave do dono do vault {vault_id} mudou.\n  Impressão digital fixada: {pinned}\nNada foi lido nem gravado. Confirme a troca com o dono por outro canal; se ela for legítima, rode `coffre vault trust {vault_id}`.",
+    "trancado": "O cofre {vault_id} é compartilhado e ainda não foi conferido neste aparelho. Nada foi lido nem gravado. Para conferir, rode `coffre vault trust {vault_id}`.",
+    "trancado_trust": "O cofre {vault_id} é compartilhado e ainda não foi conferido neste aparelho.",
+    "sem_impressao": "Nenhuma impressão digital informada. Digite a impressão inteira do dono ou passe --fingerprint. Nada foi alterado.",
+    "dono": "  Dono, segundo o servidor: {email}",
+    "conferido": "Cofre {vault_id} conferido: a chave do dono foi fixada neste aparelho ({fingerprint}).",
+    "cofre_proprio": "Este cofre é seu. Mande sua impressão digital, por outro canal, a quem vai usar o cofre:\n  {fingerprint}"
   },
   "item": {
     "falha_gravar": "Falha ao gravar item (HTTP {st}): {txt}",
@@ -224,14 +228,13 @@
     "convidado": "Convite registrado para {email} com papel '{papel}'. Confirme com `coffre member confirm` após o cadastro.",
     "conta_ausente": "Conta '{email}' não encontrada.",
     "ja_dono": "Você já é a dona ou o dono deste vault.",
-    "fingerprint_divergente": "ALERTA: a impressão digital informada pelo servidor ({server_fp}) não corresponde às chaves entregues. Vale a impressão digital calculada abaixo.",
+    "fingerprint_divergente": "ALERTA: a impressão digital informada pelo servidor não corresponde às chaves entregues. Vale só a impressão que o membro mandou por outro canal.",
     "papel_ausente": "O papel do convite de {email} não foi registrado neste aparelho. Informe --role viewer|editor|admin.",
     "nao_aceito": "{email} ainda não aceitou o convite. A pessoa abre o link do e-mail do convite e entra na conta; depois rode este comando de novo.",
     "papel_divergente": "Aviso: o servidor informa o papel '{sr}' para este convite; vale o papel '{papel}' escolhido neste aparelho.",
     "email": "Membro: {email}",
     "papel": "Papel:  {papel}",
-    "fingerprint": "Impressão digital (calculada localmente):",
-    "fingerprint_invalido": "Os 4 últimos caracteres não conferem com a impressão digital. Operação cancelada.",
+    "fingerprint_invalido": "A impressão digital não confere com as chaves do membro. Operação cancelada.",
     "falha_confirmar": "Falha ao confirmar membro (HTTP {st}): {txt}",
     "confirmado": "Membro {email} confirmado com papel '{papel}'.",
     "nao_encontrado": "Membro ativo '{email}' não encontrado no vault.",
@@ -393,9 +396,10 @@
         }
       },
       "trust": {
-        "about": "Confirma a nova chave do dono após conferir por outro canal",
-        "long_about": "Confirma a nova chave do dono após conferir por outro canal",
+        "about": "Confere a impressão digital inteira do dono de um cofre compartilhado; no seu cofre, mostra a sua impressão",
+        "long_about": "Confere a impressão digital inteira do dono de um cofre compartilhado; no seu cofre, mostra a sua impressão",
         "args": {
+          "impressao": "Impressão digital inteira que o dono mandou por outro canal (para scripts)",
           "vault": "Nome ou ID do cofre",
           "help": "Mostra a ajuda",
           "version": "Mostra a versão"

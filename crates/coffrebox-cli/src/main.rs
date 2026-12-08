@@ -28,7 +28,6 @@ use coffrebox_core::item::{ItemKind, ItemPayload, MAX_FILE_BYTES, decrypt_item, 
 use coffrebox_core::kdf::{KdfParams, derive_account_keys};
 use coffrebox_core::keys::{
     UserKeyset, compute_fingerprint_from_envelopes, decode_ed25519_pub, decode_x25519_pub,
-    verify_fingerprint_last4,
 };
 use coffrebox_core::manifest::{
     ManifestItemEntry, MemberRoster, RosterApp, RosterMember, VaultManifest, VaultRole,
@@ -36,9 +35,7 @@ use coffrebox_core::manifest::{
 use coffrebox_core::password_change::{PasswordChangeError, prepare_password_change};
 use coffrebox_core::password_policy::{MasterPasswordProblem, check_master_password};
 use coffrebox_core::snapshot::EncryptedSnapshot;
-use coffrebox_core::trust::{
-    AnchorSource, TrustedVault, VaultPin, fingerprints_match, verify_vault_for_user,
-};
+use coffrebox_core::trust::{TrustedVault, VaultPin, fingerprints_match, verify_vault_for_user};
 use coffrebox_core::vault::{
     RecipientKind, VaultKey, VaultMeta, decrypt_vault_meta, encrypt_vault_meta, open_vault_key,
     seal_vault_key,
@@ -392,10 +389,14 @@ enum VaultSubcommand {
     Rm {
         vault: String,
     },
-    // Confirma a nova chave do dono de um vault compartilhado depois de conferir por outro canal
+    // Confere a impressão digital inteira do dono de um cofre compartilhado (aparelho novo ou chave
+    // trocada); no próprio cofre, mostra a impressão da conta para mandar a quem vai usar
     #[command(name = "trust")]
     Confiar {
         vault: String,
+        // Impressão digital inteira que o dono mandou por outro canal (para scripts)
+        #[arg(long = "fingerprint", value_name = "FINGERPRINT")]
+        impressao: Option<String>,
     },
 }
 
@@ -517,7 +518,9 @@ async fn executar(cli: Cli) -> Result<()> {
             VaultSubcommand::Create { nome, tipo } => cmd_vault_create(&http, &nome, tipo).await,
             VaultSubcommand::Ls => cmd_vault_ls(&http).await,
             VaultSubcommand::Rm { vault } => cmd_vault_rm(&http, &vault).await,
-            VaultSubcommand::Confiar { vault } => cmd_vault_trust(&http, &vault).await,
+            VaultSubcommand::Confiar { vault, impressao } => {
+                cmd_vault_trust(&http, &vault, impressao.as_deref()).await
+            }
         },
         Commands::Set {
             vault,
@@ -1818,7 +1821,8 @@ async fn fetch_snapshot(
 }
 
 /// Busca o snapshot e o verifica contra a âncora **local** (chave própria ou chave do dono fixada
-/// no primeiro uso). Grava o estado atualizado; nunca usa a chave do dono vinda do servidor.
+/// depois da conferência da impressão inteira). Grava o estado atualizado; nunca usa a chave do
+/// dono vinda do servidor. Cofre compartilhado ainda não conferido sai com 10, sem ler nem gravar.
 async fn open_trusted_vault(
     http: &reqwest::Client,
     sess: &StoredCliSession,
@@ -1828,8 +1832,8 @@ async fn open_trusted_vault(
     abrir_cofre(http, sess, keyset, vault_id, true).await
 }
 
-/// Abre o cofre conferindo a cadeia contra o estado de confiança. Com `gravar`, fixa a chave do
-/// dono no primeiro acesso e a revisão vista; sem (`coffre doctor`), só confere e não avisa nada.
+/// Abre o cofre conferindo a cadeia contra o estado de confiança. Com `gravar`, guarda a revisão
+/// vista; sem (`coffre doctor`), só confere.
 async fn abrir_cofre(
     http: &reqwest::Client,
     sess: &StoredCliSession,
@@ -1844,17 +1848,6 @@ async fn abrir_cofre(
     if !gravar {
         return Ok((snap, trusted));
     }
-    if trusted.anchor == AnchorSource::FirstUse {
-        eprintln!("{}", tr!("confianca.primeiro_acesso", vault_id = vault_id));
-        eprintln!(
-            "{}",
-            tr!(
-                "confianca.fingerprint_dono",
-                fingerprint = trusted.owner_fingerprint.as_deref().unwrap_or("-")
-            )
-        );
-        eprintln!("{}", t("confianca.conferir"));
-    }
     store.put(trusted.pin.clone());
     save_trust_store(&store)?;
     Ok((snap, trusted))
@@ -1862,14 +1855,17 @@ async fn abrir_cofre(
 
 fn explain_trust_error(err: CoreError, vault_id: Uuid) -> anyhow::Error {
     match err {
-        CoreError::OwnerKeyChanged { pinned, presented } => contrato::falha_multilinha(
+        CoreError::OwnerKeyChanged { pinned } => contrato::falha_multilinha(
             Codigo::ConfiancaRecusada,
             tr!(
                 "confianca.chave_mudou_dica",
                 vault_id = vault_id,
-                pinned = pinned,
-                presented = presented
+                pinned = pinned
             ),
+        ),
+        CoreError::TrustRequired { .. } => falha(
+            Codigo::ConfiancaRecusada,
+            tr!("confianca.trancado", vault_id = vault_id),
         ),
         CoreError::RollbackDetected => falha(
             Codigo::ConfiancaRecusada,
@@ -1898,74 +1894,215 @@ fn record_local_write(
     Ok(())
 }
 
-async fn cmd_vault_trust(http: &reqwest::Client, vault_ref: &str) -> Result<()> {
+/// O que o `vault trust` encontrou antes de pedir a impressão.
+enum SituacaoDoCofre {
+    /// Cofre compartilhado sem fixação neste aparelho.
+    Trancado,
+    /// A chave do dono mudou depois de fixada.
+    ChaveTrocada,
+}
+
+async fn cmd_vault_trust(
+    http: &reqwest::Client,
+    vault_ref: &str,
+    impressao: Option<&str>,
+) -> Result<()> {
     let sess = load_session()?;
     let keyset = session_keyset(&sess)?;
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     let snap = fetch_snapshot(http, &sess, vault_id).await?;
     let mut store = load_trust_store(sess.user_id)?;
 
-    let presented = match verify_vault_for_user(
+    let situacao =
+        match verify_vault_for_user(&snap, sess.user_id, &keyset, store.get(vault_id), None) {
+            Ok(trusted) => {
+                conferir_impressao_do_script(&trusted, &sess, &keyset, impressao)?;
+                store.put(trusted.pin.clone());
+                save_trust_store(&store)?;
+                return mostrar_ja_conferido(&trusted, &sess, &keyset, vault_id);
+            }
+            Err(erro) => situacao_a_conferir(http, &sess, &snap, vault_id, erro).await?,
+        };
+
+    let digitada = ler_impressao(impressao, &situacao)?;
+    // O core compara o que a pessoa digitou com a impressão apresentada; ela nunca sai do core.
+    let trusted = match verify_vault_for_user(
         &snap,
         sess.user_id,
         &keyset,
         store.get(vault_id),
-        None,
+        Some(&digitada),
     ) {
-        Ok(trusted) => {
-            store.put(trusted.pin.clone());
-            save_trust_store(&store)?;
-            let fingerprint = trusted.owner_fingerprint.as_deref().unwrap_or("-");
-            emitir(
-                || json!({ "vault_id": vault_id, "fingerprint": fingerprint, "changed": false }),
-                || {
-                    tr!(
-                        "confianca.mesma_chave",
-                        vault_id = vault_id,
-                        fingerprint = fingerprint
-                    )
-                },
-            );
-            return Ok(());
-        }
-        Err(CoreError::OwnerKeyChanged { pinned, presented }) => {
-            eprintln!("{}", tr!("confianca.chave_mudou", vault_id = vault_id));
-            eprintln!("{}", tr!("confianca.fixada", pinned = pinned));
-            eprintln!("{}", tr!("confianca.recebida", presented = presented));
-            presented
+        Ok(trusted) => trusted,
+        Err(CoreError::OwnerKeyChanged { .. } | CoreError::TrustRequired { .. }) => {
+            return Err(falha(Codigo::ConfiancaRecusada, t("confianca.nao_confere")));
         }
         Err(other) => return Err(explain_trust_error(other, vault_id)),
     };
-
-    eprint!("{}", t("prompt.confiar"));
-    io::stderr().flush()?;
-    let mut typed = String::new();
-    io::stdin().lock().read_line(&mut typed)?;
-    if !verify_fingerprint_last4(&presented, &typed) {
-        return Err(falha(Codigo::ConfiancaRecusada, t("confianca.nao_confere")));
-    }
-
-    let trusted = verify_vault_for_user(
-        &snap,
-        sess.user_id,
-        &keyset,
-        store.get(vault_id),
-        Some(&presented),
-    )
-    .map_err(|e| explain_trust_error(e, vault_id))?;
     store.put(trusted.pin.clone());
     save_trust_store(&store)?;
+    mostrar_conferido_agora(&trusted, vault_id, &situacao);
+    Ok(())
+}
+
+/// Num cofre que já abre, uma impressão passada por script ainda tem de conferir: com a da conta no
+/// próprio cofre, com a fixada num compartilhado.
+fn conferir_impressao_do_script(
+    trusted: &TrustedVault,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    impressao: Option<&str>,
+) -> Result<()> {
+    let Some(i) = impressao else { return Ok(()) };
+    let esperada = if trusted.is_owner(sess.user_id) {
+        Some(keyset.fingerprint())
+    } else {
+        trusted.owner_fingerprint.clone()
+    };
+    if esperada.is_some_and(|e| fingerprints_match(&e, i)) {
+        Ok(())
+    } else {
+        Err(falha(Codigo::ConfiancaRecusada, t("confianca.nao_confere")))
+    }
+}
+
+/// O cofre não abriu: diz o que falta conferir, ou devolve o erro quando nenhuma impressão resolve.
+async fn situacao_a_conferir(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    snap: &EncryptedSnapshot,
+    vault_id: Uuid,
+    erro: CoreError,
+) -> Result<SituacaoDoCofre> {
+    match erro {
+        CoreError::TrustRequired { owner_user_id } => {
+            eprintln!("{}", tr!("confianca.trancado_trust", vault_id = vault_id));
+            if let Some(email) = email_do_dono(http, sess, vault_id, owner_user_id).await {
+                eprintln!("{}", tr!("confianca.dono", email = email));
+            }
+            Ok(SituacaoDoCofre::Trancado)
+        }
+        // O servidor diz que o cofre agora é seu, mas ele estava fixado com outro dono: nenhuma
+        // impressão resolve, então a CLI não pergunta.
+        CoreError::OwnerKeyChanged { .. } if snap.owner_user_id == sess.user_id => {
+            Err(explain_trust_error(erro, vault_id))
+        }
+        CoreError::OwnerKeyChanged { pinned } => {
+            eprintln!("{}", tr!("confianca.chave_mudou", vault_id = vault_id));
+            eprintln!("{}", tr!("confianca.fixada", pinned = pinned));
+            Ok(SituacaoDoCofre::ChaveTrocada)
+        }
+        other => Err(explain_trust_error(other, vault_id)),
+    }
+}
+
+/// A impressão inteira: a de `--fingerprint` ou a digitada. Vazia é recusada antes do core.
+fn ler_impressao(impressao: Option<&str>, situacao: &SituacaoDoCofre) -> Result<String> {
+    let digitada = match impressao {
+        Some(i) => i.to_string(),
+        None => {
+            let pergunta = match situacao {
+                SituacaoDoCofre::Trancado => "prompt.conferir_dono",
+                SituacaoDoCofre::ChaveTrocada => "prompt.confiar",
+            };
+            eprint!("{}", t(pergunta));
+            io::stderr().flush()?;
+            let mut linha = String::new();
+            io::stdin().lock().read_line(&mut linha)?;
+            linha
+        }
+    };
+    if digitada.trim().is_empty() {
+        return Err(falha(
+            Codigo::ConfiancaRecusada,
+            t("confianca.sem_impressao"),
+        ));
+    }
+    Ok(digitada)
+}
+
+/// Conferido agora: a impressão fixada já pode aparecer.
+fn mostrar_conferido_agora(trusted: &TrustedVault, vault_id: Uuid, situacao: &SituacaoDoCofre) {
+    let fingerprint = trusted.owner_fingerprint.as_deref().unwrap_or("-");
+    let trocada = matches!(situacao, SituacaoDoCofre::ChaveTrocada);
     emitir(
-        || json!({ "vault_id": vault_id, "fingerprint": presented, "changed": true }),
+        || json!({ "vault_id": vault_id, "fingerprint": fingerprint, "changed": trocada, "own": false, "pinned": true }),
+        || {
+            if trocada {
+                tr!(
+                    "confianca.nova_chave",
+                    vault_id = vault_id,
+                    presented = fingerprint
+                )
+            } else {
+                tr!(
+                    "confianca.conferido",
+                    vault_id = vault_id,
+                    fingerprint = fingerprint
+                )
+            }
+        },
+    );
+}
+
+/// `vault trust` num cofre que já abre: o próprio (mostra a impressão da conta, para mandar a quem
+/// vai usar) ou um compartilhado já conferido neste aparelho.
+fn mostrar_ja_conferido(
+    trusted: &TrustedVault,
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    vault_id: Uuid,
+) -> Result<()> {
+    if trusted.is_owner(sess.user_id) {
+        let fingerprint = keyset.fingerprint();
+        emitir(
+            || json!({ "vault_id": vault_id, "fingerprint": fingerprint, "changed": false, "own": true, "pinned": true }),
+            || tr!("confianca.cofre_proprio", fingerprint = fingerprint),
+        );
+        return Ok(());
+    }
+    let fingerprint = trusted.owner_fingerprint.as_deref().unwrap_or("-");
+    emitir(
+        || json!({ "vault_id": vault_id, "fingerprint": fingerprint, "changed": false, "own": false, "pinned": true }),
         || {
             tr!(
-                "confianca.nova_chave",
+                "confianca.mesma_chave",
                 vault_id = vault_id,
-                presented = presented
+                fingerprint = fingerprint
             )
         },
     );
     Ok(())
+}
+
+/// E-mail do dono segundo o servidor, só para dizer a quem pedir a impressão. Não entra na
+/// conferência; se a lista não vier, a CLI segue sem ele.
+async fn email_do_dono(
+    http: &reqwest::Client,
+    sess: &StoredCliSession,
+    vault_id: Uuid,
+    owner_user_id: Uuid,
+) -> Option<String> {
+    let resp = http
+        .get(format!(
+            "{}/api/v1/vaults/{vault_id}/members",
+            sess.server_url
+        ))
+        .bearer_auth(&sess.access_token)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let corpo: serde_json::Value = resp.json().await.ok()?;
+    let dono = owner_user_id.to_string();
+    corpo["members"]
+        .as_array()?
+        .iter()
+        .find(|m| m["user_id"].as_str() == Some(dono.as_str()))?["email"]
+        .as_str()
+        .map(str::to_string)
 }
 
 async fn cmd_vault_create(http: &reqwest::Client, nome: &str, tipo: VaultKindArg) -> Result<()> {
@@ -2047,6 +2184,16 @@ async fn cmd_vault_ls(http: &reqwest::Client) -> Result<()> {
     let sess = load_session()?;
     let keyset = session_keyset(&sess)?;
     let vaults = fetch_decrypted_vaults(http, &sess, &keyset).await?;
+    // Cofre compartilhado ainda não conferido neste aparelho: o nome aparece, com a marca. A
+    // palavra "trancado" fica para a sessão trancada. "Próprio" é o cofre cuja chave foi concedida
+    // pela própria chave da conta: a lista já conferiu essa assinatura, que o servidor não forja.
+    // Quem barra a leitura continua sendo a conferência no core. Estado de confiança ilegível não
+    // derruba a lista; os cofres compartilhados aparecem como não conferidos.
+    let store = load_trust_store(sess.user_id).ok();
+    let minha_chave = keyset.sign_public_envelope();
+    let proprio = |v: &VaultListEntry| v.grantor_sign_public_key == minha_chave;
+    let fixado = |v: &VaultListEntry| store.as_ref().and_then(|s| s.get(v.vault_id)).is_some();
+    let nao_conferido = |v: &VaultListEntry| !proprio(v) && !fixado(v);
 
     let dados: Vec<serde_json::Value> = vaults
         .iter()
@@ -2058,6 +2205,10 @@ async fn cmd_vault_ls(http: &reqwest::Client) -> Result<()> {
                 "role": v.role,
                 "revision": v.current_revision,
                 "key_version": v.key_version,
+                "own": proprio(v),
+                // Só o que se sabe: a chave do dono está fixada neste aparelho. Fixações feitas pelo
+                // primeiro uso silencioso das versões antigas também contam.
+                "pinned": fixado(v),
             })
         })
         .collect();
@@ -2067,7 +2218,7 @@ async fn cmd_vault_ls(http: &reqwest::Client) -> Result<()> {
             vaults
                 .iter()
                 .map(|(v, nome)| {
-                    tr!(
+                    let linha = tr!(
                         "vault.linha",
                         id = v.vault_id,
                         nome = nome,
@@ -2075,7 +2226,12 @@ async fn cmd_vault_ls(http: &reqwest::Client) -> Result<()> {
                         papel = v.role,
                         revisao = v.current_revision,
                         versao_chave = v.key_version
-                    )
+                    );
+                    if nao_conferido(v) {
+                        format!("{linha}\t{}", t("vault.nao_conferido"))
+                    } else {
+                        linha
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
@@ -3402,10 +3558,8 @@ async fn cmd_member_confirm(
     if let Some(server_fp) = user_info["fingerprint"].as_str()
         && !fingerprints_match(server_fp, &fp)
     {
-        eprintln!(
-            "{}",
-            tr!("membro.fingerprint_divergente", server_fp = server_fp)
-        );
+        // Sem mostrar o valor: nenhuma impressão aparece antes de a pessoa digitar a que recebeu.
+        eprintln!("{}", t("membro.fingerprint_divergente"));
     }
 
     let store = load_trust_store(sess.user_id)?;
@@ -3438,8 +3592,8 @@ async fn cmd_member_confirm(
                 .collect()
         })
         .unwrap_or_default();
-    // O servidor só confirma quem aceitou um convite no prazo; avisar antes de pedir os 4
-    // caracteres. Vale o convite mais recente (a lista vem do mais novo para o mais antigo): quem
+    // O servidor só confirma quem aceitou um convite no prazo; avisar antes de pedir a impressão
+    // inteira. Vale o convite mais recente (a lista vem do mais novo para o mais antigo): quem
     // foi removido e convidado de novo tem de aceitar o convite novo, porque a remoção venceu o
     // antigo. O prazo, a CLI deixa para o servidor.
     if convites_da_pessoa
@@ -3463,13 +3617,12 @@ async fn cmd_member_confirm(
 
     eprintln!("{}", tr!("membro.email", email = email));
     eprintln!("{}", tr!("membro.papel", papel = role.as_str()));
-    eprintln!("{}", t("membro.fingerprint"));
-    eprintln!("  {fp}");
-    eprint!("{}", t("prompt.confirmar_fingerprint"));
+    // A impressão calculada não aparece: o dono digita a que o membro mandou por outro canal.
+    eprint!("{}", tr!("prompt.confirmar_fingerprint", email = email));
     io::stderr().flush()?;
     let mut typed = String::new();
     io::stdin().lock().read_line(&mut typed)?;
-    if !verify_fingerprint_last4(&fp, &typed) {
+    if !fingerprints_match(&fp, &typed) {
         return Err(falha(
             Codigo::ConfiancaRecusada,
             t("membro.fingerprint_invalido"),

@@ -21,8 +21,9 @@
     "senha_nova": "New master password: ",
     "repetir_senha": "Repeat the new master password: ",
     "confirmar_senha": "Change the master password now? Type \"yes\" to confirm: ",
-    "confirmar_fingerprint": "Enter the last 4 hexadecimal characters to confirm: ",
-    "confiar": "Only continue if the owner confirmed the new fingerprint through another channel.\nEnter the last 4 characters of the RECEIVED fingerprint to trust it: "
+    "confirmar_fingerprint": "Paste or type the WHOLE fingerprint {email} sent through another channel (32 characters): ",
+    "confiar": "Only continue if the owner confirmed the key change through another channel.\nPaste or type the WHOLE fingerprint the owner sent (32 characters): ",
+    "conferir_dono": "Ask for the fingerprint from the person you know as the vault owner, through a channel you already use (in person, by phone or by message), not through a contact taken only from this e-mail.\nPaste or type the WHOLE fingerprint they sent (32 characters): "
   },
   "sessao": {
     "enc_sk": "invalid enc_sk in session",
@@ -141,19 +142,16 @@
     "criado": "Vault '{nome}' created ({vault_id}).",
     "falha_remover": "Failed to delete vault (HTTP {status}).",
     "removido": "Vault {vault_id} deleted.",
-    "linha": "{id}\t{nome}\t{tipo}\trole={papel}\trev={revisao}\tkv={versao_chave}"
+    "linha": "{id}\t{nome}\t{tipo}\trole={papel}\trev={revisao}\tkv={versao_chave}",
+    "nao_conferido": "not verified (coffre vault trust)"
   },
   "confianca": {
-    "primeiro_acesso": "First access to shared vault {vault_id} on this device: the owner's key was pinned.",
-    "fingerprint_dono": "  Owner fingerprint: {fingerprint}",
-    "conferir": "  Check these digits with the owner through another channel.",
     "rollback": "ALERT: the server returned vault {vault_id} at an older revision than already seen on this device (possible rollback). Nothing was read or written.",
     "criptografia": "ALERT: vault {vault_id} failed cryptographic verification: {other}",
     "mesma_chave": "Nothing to confirm: the owner key of vault {vault_id} is the same one already pinned ({fingerprint}).",
     "chave_mudou": "ALERT: the owner key of vault {vault_id} changed.",
     "fixada": "  Pinned fingerprint:   {pinned}",
-    "recebida": "  Received fingerprint: {presented}",
-    "nao_confere": "The last 4 characters do not match. Nothing was changed.",
+    "nao_confere": "The fingerprint does not match the presented key. Nothing was changed.",
     "nova_chave": "New owner key pinned for vault {vault_id}: {presented}",
     "somente_dono": "Only the vault owner can {acao}: the member and application roster is signed by the owner's key.",
     "ler": "failed to read {caminho}",
@@ -161,7 +159,13 @@
     "invalida": "invalid trust state at {caminho}",
     "serializar": "failed to serialize trust state",
     "gravar": "failed to write {caminho}",
-    "chave_mudou_dica": "ALERT: the owner key of vault {vault_id} changed.\n  Pinned fingerprint:   {pinned}\n  Received fingerprint: {presented}\nNothing was read or written. Confirm the change with the owner through another channel; if legitimate, run `coffre vault trust {vault_id}`."
+    "chave_mudou_dica": "ALERT: the owner key of vault {vault_id} changed.\n  Pinned fingerprint: {pinned}\nNothing was read or written. Confirm the change with the owner through another channel; if legitimate, run `coffre vault trust {vault_id}`.",
+    "trancado": "Vault {vault_id} is shared and was not verified on this device yet. Nothing was read or written. To verify it, run `coffre vault trust {vault_id}`.",
+    "trancado_trust": "Vault {vault_id} is shared and was not verified on this device yet.",
+    "sem_impressao": "No fingerprint given. Type the owner's whole fingerprint or pass --fingerprint. Nothing was changed.",
+    "dono": "  Owner, according to the server: {email}",
+    "conferido": "Vault {vault_id} verified: the owner key was pinned on this device ({fingerprint}).",
+    "cofre_proprio": "This vault is yours. Send your fingerprint, through another channel, to whoever will use the vault:\n  {fingerprint}"
   },
   "item": {
     "falha_gravar": "Failed to write item (HTTP {st}): {txt}",
@@ -224,14 +228,13 @@
     "convidado": "Invitation registered for {email} with role '{papel}'. Confirm with `coffre member confirm` after signup.",
     "conta_ausente": "Account '{email}' not found.",
     "ja_dono": "You already own this vault.",
-    "fingerprint_divergente": "ALERT: the fingerprint reported by the server ({server_fp}) does not match the provided keys. Use the fingerprint calculated below.",
+    "fingerprint_divergente": "ALERT: the fingerprint reported by the server does not match the provided keys. Only the fingerprint the member sent through another channel counts.",
     "papel_ausente": "The invitation role for {email} was not recorded on this device. Pass --role viewer|editor|admin.",
     "nao_aceito": "{email} has not accepted the invitation yet. Ask them to open the link in the invitation email and sign in, then run this command again.",
     "papel_divergente": "Warning: the server reports role '{sr}' for this invitation; using role '{papel}' chosen on this device.",
     "email": "Member: {email}",
     "papel": "Role:  {papel}",
-    "fingerprint": "Fingerprint (calculated locally):",
-    "fingerprint_invalido": "The last 4 characters do not match the fingerprint. Operation cancelled.",
+    "fingerprint_invalido": "The fingerprint does not match the member's keys. Operation cancelled.",
     "falha_confirmar": "Failed to confirm member (HTTP {st}): {txt}",
     "confirmado": "Member {email} confirmed with role '{papel}'.",
     "nao_encontrado": "Active member '{email}' not found in the vault.",
@@ -393,9 +396,10 @@
         }
       },
       "trust": {
-        "about": "Confirm the new owner key after checking it through another channel",
-        "long_about": "Confirm the new owner key after checking it through another channel",
+        "about": "Check the whole owner fingerprint of a shared vault; on your own vault, show your fingerprint",
+        "long_about": "Check the whole owner fingerprint of a shared vault; on your own vault, show your fingerprint",
         "args": {
+          "impressao": "Whole fingerprint the owner sent through another channel (for scripts)",
           "vault": "Vault name or ID",
           "help": "Show help",
           "version": "Show version"

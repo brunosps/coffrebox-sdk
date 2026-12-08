@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Moves to `coffrebox-core` 0.3.0 (the whole-fingerprint check for people's clients). The public
+  `impl From<coffrebox_core::error::CoreError> for Error` now takes the 0.3 `CoreError`, so code that
+  converts a 0.2 `CoreError` into `coffrebox::Error` must move to `coffrebox-core` 0.3 too. Nothing
+  else changes: `load`, `Client`, `get`, `all`, `file` and the error codes behave as in 0.2.0, and
+  application credentials already carry the verified owner key.
+
 ## 0.2.0
 
 - File items (certificates, keys, keystores saved with `coffre set --file`, up to 64 KiB):

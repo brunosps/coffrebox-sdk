@@ -34,12 +34,20 @@ pub enum CoreError {
     #[error("manifest integrity violated: {0}")]
     ManifestTampered(&'static str),
 
-    /// The owner key of an already pinned vault changed. The fields are public fingerprints, so
-    /// the interface can show them to the person before any confirmation.
-    #[error(
-        "the vault owner key changed (pinned fingerprint: {pinned}; presented now: {presented})"
-    )]
-    OwnerKeyChanged { pinned: String, presented: String },
+    /// The owner key of an already pinned vault changed, or the fingerprint typed to accept the
+    /// change did not match. Nothing was read or written. `pinned` is the fingerprint pinned on
+    /// this device (already verified). The presented one is never carried: the person must type
+    /// the new fingerprint received from the owner, not copy one the server sent.
+    #[error("the vault owner key changed (pinned fingerprint: {pinned})")]
+    OwnerKeyChanged { pinned: String },
+
+    /// Shared vault with no owner key pinned on this device (new device or erased state), or the
+    /// fingerprint typed to verify it did not match. Nothing was decrypted. The vault opens only
+    /// after the person types the owner's **whole** fingerprint, received through another
+    /// channel. The fingerprint the server presents is never carried, so no client can show it or
+    /// pass it back by mistake.
+    #[error("shared vault not verified on this device yet (owner {owner_user_id})")]
+    TrustRequired { owner_user_id: uuid::Uuid },
 
     #[error("only the vault owner can change the signed member list")]
     NotVaultOwner,
