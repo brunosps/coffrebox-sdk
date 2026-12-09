@@ -8,6 +8,7 @@ mod auditoria;
 mod credencial;
 mod doctor;
 mod executar;
+mod exportar;
 mod importar;
 mod projeto;
 mod store;
@@ -330,6 +331,22 @@ enum Commands {
     },
     // Confere a instalação, a sessão, o servidor e o projeto, sem gravar nada
     Doctor,
+    // Exporta um cofre num arquivo age com senha, ou em CSV (texto puro, com confirmação)
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Export {
+        #[command(subcommand)]
+        sub: Option<ExportSubcommand>,
+        #[arg(value_name = "VAULT", required = true)]
+        vault: Option<String>,
+        #[arg(long = "out", value_name = "PATH", required = true)]
+        saida: Option<PathBuf>,
+        #[arg(long, conflicts_with = "passphrase_stdin")]
+        csv: bool,
+        #[arg(long, requires = "csv")]
+        yes: bool,
+        #[arg(long)]
+        passphrase_stdin: bool,
+    },
     // Mostra a trilha de auditoria de um cofre (quem pode dar acesso ao cofre)
     Audit {
         vault: String,
@@ -345,6 +362,27 @@ enum Commands {
         limit: Option<u32>,
         #[arg(long, default_value_t = false)]
         all: bool,
+    },
+}
+
+// `coffre export open`: abre um export sem servidor e sem sessão.
+#[derive(Debug, Subcommand)]
+enum ExportSubcommand {
+    Open {
+        #[arg(value_name = "FILE")]
+        arquivo: PathBuf,
+        #[arg(value_name = "NAME", conflicts_with = "csv")]
+        nome: Option<String>,
+        #[arg(long, requires = "nome")]
+        reveal: bool,
+        #[arg(long, requires = "saida")]
+        csv: bool,
+        #[arg(long = "out", value_name = "PATH", requires = "csv")]
+        saida: Option<PathBuf>,
+        #[arg(long, requires = "csv")]
+        yes: bool,
+        #[arg(long)]
+        passphrase_stdin: bool,
     },
 }
 
@@ -628,6 +666,44 @@ async fn executar(cli: Cli) -> Result<()> {
         } => cmd_env(&http, vault.as_deref(), formato, reveal).await,
         Commands::Completions { shell } => cmd_completions(shell),
         Commands::Doctor => doctor::cmd_doctor(&http).await,
+        Commands::Export {
+            sub:
+                Some(ExportSubcommand::Open {
+                    arquivo,
+                    nome,
+                    reveal,
+                    csv,
+                    saida,
+                    yes,
+                    passphrase_stdin,
+                }),
+            ..
+        } => exportar::cmd_export_open(exportar::OpcoesDoOpen {
+            arquivo,
+            nome,
+            reveal,
+            csv: saida.filter(|_| csv),
+            sim: yes,
+            senha_da_entrada: passphrase_stdin,
+        }),
+        Commands::Export {
+            sub: None,
+            vault: Some(vault),
+            saida: Some(saida),
+            csv,
+            yes,
+            passphrase_stdin,
+        } => {
+            let opcoes = exportar::OpcoesDoExport {
+                saida,
+                csv,
+                sim: yes,
+                senha_da_entrada: passphrase_stdin,
+            };
+            exportar::cmd_export(&http, &vault, opcoes).await
+        }
+        // O clap exige o cofre e o --out sem o `open`.
+        Commands::Export { .. } => Err(falha(Codigo::Uso, t("export.uso").to_string())),
         Commands::Audit {
             vault,
             since,

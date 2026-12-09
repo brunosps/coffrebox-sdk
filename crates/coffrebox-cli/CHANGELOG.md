@@ -1,5 +1,29 @@
 # Histórico de mudanças
 
+## 0.8.0
+
+### `coffre export`
+
+`coffre export COFRE --out ARQUIVO` grava o cofre inteiro num arquivo [age](https://age-encryption.org) cifrado com
+uma **senha de exportação**:
+- a senha é pedida duas vezes, sem eco, com no mínimo 12 caracteres;
+- não é a senha mestra: o arquivo abre sem o servidor e sem a conta;
+- o arquivo nasce `0600` e nunca substitui outro;
+- em scripts, `--passphrase-stdin` lê a senha da primeira linha da entrada padrão.
+
+`coffre export open ARQUIVO` abre o arquivo sem rede e sem sessão:
+- lista os nomes;
+- com um nome, mostra o item, com as regras do `get` (fora do terminal, só com `--reveal`);
+- senha errada sai com 5.
+
+O mesmo arquivo abre com `age -d`. O formato está no `docs/CRYPTO.md` §7.
+
+`--csv` (no `export` e no `export open`) grava em texto puro:
+- colunas `name,kind,value,username,url,note,totp,encoding`, e itens de arquivo em base64;
+- só depois de uma confirmação que diz o risco; com `--yes`, o aviso vai para o stderr.
+
+O botão de exportar na web fica para a Fase 8.
+
 ## 0.7.0
 
 ### Validade e troca da credencial de aplicação

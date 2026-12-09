@@ -851,3 +851,106 @@ always runs, in this order:
   `now_ms - fetched_at_ms <= maxStaleMs`.
 - On `401 Unauthorized` or `403 Forbidden` (revoked application), the SDK **immediately deletes**
   the `.snapshot` file, clears the in-memory cache and returns a typed `Revoked` error.
+
+## 7. Export (`coffre export`)
+
+CLI 0.8.0 exports a whole vault to an **age** file (`age-encryption.org/v1`) encrypted with an **export
+passphrase**. Both the format and the tool are standard: the file opens with `coffre export open` or with any age
+implementation (`age -d`), without the server and without the account.
+
+**Exception to rules 1, 2 and 3 of §1.**
+- The export's encryption is the age format's, through the `age` 0.13 crate, and it lives in the CLI, outside
+  `coffrebox-core`. Only the CLI exports for now; if the web vault or the extension ever export, the code moves to
+  the core and WASM.
+- The envelope is age's, with the `age-encryption.org/v1` header, not a `cfb1.` one. The document inside is
+  versioned by `format` and `version`.
+- No primitive was invented: age is a public specification (C2SP) with independent implementations. For the
+  export only, the maintained `age`, `age-core`, `scrypt`, `hmac` and `hkdf` crates join rule 1's list. age's
+  ChaCha20-Poly1305 is also used outside HPKE, safely: the content key is unique per file (HKDF from a random
+  16-byte key and a random 16-byte nonce), and the chunks use a counter nonce (STREAM).
+
+**Passphrase.**
+- It is chosen on the spot, asked twice without echo, and needs at least 12 characters.
+- It is not the master password and is derived from nothing in the account.
+- `--passphrase-stdin` reads it from the first line of standard input, for scripts. Without the flag and without a
+  terminal, the CLI refuses: it does not read the passphrase from just any stdin.
+
+**Encryption** (`age::scrypt::Recipient` and `age::Encryptor::with_recipients`):
+- one `scrypt` stanza, with a 16-byte salt and the work factor age calibrates to about 1 s on the exporting
+  machine, up to 21: on a machine fast enough to go beyond that, the export encrypts again with 21, so that the file
+  opens in coffre itself;
+- the 16-byte file key is encrypted in the stanza with ChaCha20-Poly1305;
+- the content follows in 64 KiB chunks with ChaCha20-Poly1305 (STREAM), and the header carries HMAC-SHA-256.
+
+**Opening.** The CLI reads the whole file into memory (up to 256 MiB; the ciphertext is not secret), which also
+works for a pipe, and checks it before asking for the passphrase:
+- the age header must end (the `--- <mac>` line) within the first 4 KiB, because a huge header would keep the reader
+  working endlessly;
+- the scrypt work factor cannot exceed 21, which means 2 GiB of memory. A file made by another tool with factor 22
+  or more only opens with `age -d`;
+- the file must be passphrase-encrypted (`is_scrypt`).
+
+age's own limit applies too: up to 4 above the factor calibrated on the opening device.
+
+**Document** (UTF-8 JSON, inside age). Field names are a contract:
+
+```json
+{ "format": "coffrebox-export", "version": 1, "exported_at": "2026-12-09T12:00:00Z",
+  "vault": { "id": "<uuid>", "name": "Payments API" },
+  "items": [
+    { "name": "DATABASE_URL", "kind": "segredo", "value": "…",
+      "username": null, "url": null, "note": null, "totp": null },
+    { "name": "certs/tls.pem", "kind": "arquivo", "value_base64": "…", "size": 1234,
+      "username": null, "url": null, "note": null, "totp": null } ] }
+```
+
+- `kind` is `segredo`, `login` or `nota`, with the text in `value`; or `arquivo`, with the standard base64 of the
+  bytes in `value_base64`, which is the same as the file item's (§5.3), and the size in `size`.
+- `username`, `url`, `note` and `totp` appear in every item, `null` when empty.
+- Items are sorted by name. Version history is not included.
+
+**File rules.**
+- The file is created `0600` and never replaces another one. After writing, the CLI checks whether the permission
+  held (FAT/exFAT flash drives, network shares and some external volumes ignore it). If it did not, the CSV is
+  deleted and the command exits with 3; the age file stays, with a warning on stderr, because it is still protected
+  by the passphrase.
+- The plaintext JSON only exists in memory, in buffers zeroed on the way out, and never touches the disk.
+- An export only comes from an opened and verified vault (§5.6). A damaged file item stops the whole export, with
+  instructions to save it again.
+
+**`coffre export open`.**
+- It runs without network and without a session, and lists the names.
+- `NAME` shows one item with the rules of `get`: outside a terminal, only with `--reveal` (otherwise it exits with
+  77), and raw bytes never on a terminal.
+- A wrong passphrase, or a file encrypted with another one, exits with 5.
+- A file that is not an export, is damaged, has an unknown version or is larger than 256 MiB exits with 3.
+
+**CSV** (`export VAULT --csv --out F` and `export open FILE --csv --out F`):
+- columns `name,kind,value,username,url,note,totp,encoding`, RFC 4180 with CRLF;
+- file items in base64, with `encoding=base64`;
+- values are not changed: a field, in any column, starting with `=`, `+`, `-`, `@`, tab or carriage return may be
+  run as a formula by a spreadsheet. That goes in the warning, because changing the value would break the secret;
+- the file is only written after the confirmation that states the risk, answered on a terminal. Without a terminal,
+  only with `--yes`, and the warning goes to stderr;
+- the file is created `0600` and never replaces another one.
+
+**What it does not cover.**
+- **The passphrase is the file's only protection.** Whoever takes the file can attack the passphrase offline,
+  without a limit on attempts, paying the scrypt cost on each one. Hence the 12-character minimum; a long phrase is
+  better.
+- **The file is not signed.** Whoever knows the passphrase can build another file with the same format. `open` does
+  not prove origin: an export is a copy and a way out, not a trusted channel between people.
+- **An exported copy stays valid forever.** Revoking access, removing a member or rotating the vault key later does
+  not reach the file. Treat it as the vault itself.
+- **The server does not know an export happened.** To it, this is a vault read like any other: the audit trail
+  records the read, not that a copy left.
+- **What shows without the passphrase:** the scrypt work factor, in the header, and the file size, which hints at
+  the volume of secrets.
+- **Memory.** The plaintext document and the copies the CLI builds sit in buffers zeroed on the way out. Left out:
+  - the internal standard-input buffer, which keeps the passphrase line with `--passphrase-stdin`;
+  - the buffer the JSON reader uses for escaped strings (`\n`, `\"`) when opening;
+  - the copies of the value that `export open NAME` builds to show it (text and JSON);
+  - a passphrase over 1 KiB read from stdin, which reallocates the line;
+  - whatever the system moves to swap or a core dump.
+- **Permissions on Windows.** `0600` holds on Linux and macOS. On Windows, the file follows the folder's
+  permissions.

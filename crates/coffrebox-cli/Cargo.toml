@@ -1,6 +1,6 @@
 [package]
 name = "coffrebox-cli"
-version = "0.7.0"
+version = "0.8.0"
 edition.workspace = true
 rust-version = "1.89"
 authors = ["Bruno Santos"]
@@ -17,6 +17,9 @@ name = "coffre"
 path = "src/main.rs"
 
 [dependencies]
+base64 = { workspace = true }
+# Export cifrado (RF-16, ADR-004): formato age com senha (scrypt), aberto por qualquer ferramenta age.
+age = { version = "0.13.0", default-features = false }
 aho-corasick = { workspace = true }
 anyhow = { workspace = true }
 chrono = { workspace = true }

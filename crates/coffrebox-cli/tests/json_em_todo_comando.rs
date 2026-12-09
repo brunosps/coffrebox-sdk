@@ -177,6 +177,18 @@ fn caso_de(folha: &str, vault: &str, porta_fechada: &str) -> Option<Caso> {
             Esperado::Erro("invalid_config"),
         ),
         "rm" => caso(&["rm", vault, "NAO_EXISTE"], Esperado::Erro("not_found")),
+        // O documento de sucesso do export está em tests/exportar.rs (precisa da senha e de arquivos).
+        "export" => caso(
+            &["export", vault, "--out", "cofre.age"],
+            Esperado::Erro("usage"),
+        ),
+        "export open" => Caso {
+            args: ["export", "open", "nao-existe.age", "--passphrase-stdin"]
+                .map(str::to_string)
+                .to_vec(),
+            stdin: Some("senha-ficticia-longa\n"),
+            esperado: Esperado::Erro("invalid_config"),
+        },
         "history" => caso(
             &["history", vault, "NAO_EXISTE"],
             Esperado::Erro("not_found"),

@@ -651,6 +651,34 @@
         "help": "Show help",
         "version": "Show version"
       }
+    },
+    "export": {
+      "about": "Exports a vault to a passphrase-encrypted file (age), or to CSV",
+      "long_about": "Writes the whole vault to an age file encrypted with an export passphrase, asked twice (at least 12 characters). It is not the master password: the file opens without the server and without the account, with `coffre export open` or any age tool (`age -d`). With --csv, writes plain text, only after a confirmation. The file is created readable only by you (0600) and never replaces another one. A vault named \"open\" is exported by its ID.",
+      "args": {
+        "vault": "Vault name or ID",
+        "saida": "Output file (must not exist)",
+        "csv": "Writes CSV, in plain text (asks for confirmation)",
+        "yes": "Confirms the CSV without asking (the warning goes to stderr)",
+        "passphrase_stdin": "Reads the export passphrase from the first line of standard input",
+        "help": "Show help",
+        "version": "Show version"
+      },
+      "open": {
+        "about": "Opens an exported file, without the server and without a session",
+        "long_about": "Decrypts the file with the export passphrase and lists the item names. With NAME, shows one item, with the rules of `get` (outside a terminal, only with --reveal). With --csv --out, converts it to CSV after the confirmation.",
+        "args": {
+          "arquivo": "Exported file",
+          "nome": "Name of the item to show",
+          "reveal": "Allows plain-text output to another program or file",
+          "csv": "Converts to CSV, in plain text (asks for confirmation)",
+          "saida": "Output CSV file (must not exist)",
+          "yes": "Confirms the CSV without asking (the warning goes to stderr)",
+          "passphrase_stdin": "Reads the export passphrase from the first line of standard input",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      }
     }
   },
   "titulos": {
@@ -929,5 +957,33 @@
     "nao_avanca": "The server returned a page that does not advance; reading stopped so it would not loop forever. Try again without --all.",
     "so_a_credencial_atual": "'{nome}' had its credential rotated: the filter shows only the current one. Events of the previous ones show without --actor.",
     "servidor_sem_filtros": "This server predates audit paging and filters: the list would come unfiltered. Update the server or run without --since, --until, --actor, --action, --limit and --all."
+  },
+  "export": {
+    "senha": "Export passphrase (at least 12 characters): ",
+    "senha_de_novo": "Repeat the export passphrase: ",
+    "senha_abrir": "Export passphrase: ",
+    "senhas_diferentes": "The two passphrases do not match. Nothing was exported.",
+    "sem_terminal": "No terminal to ask for the passphrase: pass --passphrase-stdin and send the passphrase on the first line of standard input.",
+    "senha_vazia": "The first line of standard input is empty: send the export passphrase on it.",
+    "senha_curta": "The export passphrase needs at least {minimo} characters. Outside Coffrebox, it is the file's only protection.",
+    "senha_errada": "Wrong passphrase: this file does not open with it.",
+    "custo_excessivo": "The file asks for more passphrase work than this device accepts: open it on a faster device.",
+    "nao_e_export": "This file is not a Coffrebox export, or it is damaged.",
+    "nao_e_senha": "This age file was encrypted to keys, not with a passphrase: open it with age and its key.",
+    "corrompido": "The file is damaged: its content does not match the encryption.",
+    "versao_desconhecida": "Unknown export format (version {versao}): update the CLI.",
+    "ilegivel": "Could not read {caminho}: {erro}",
+    "grande_demais": "{caminho} is too large for a Coffrebox export.",
+    "csv_risco": "Warning: the CSV keeps every secret of the vault in plain text. Anyone or any program that reads the file sees everything, and spreadsheets may run as a formula a field starting with =, +, -, @, tab or carriage return. Delete the file as soon as you are done.",
+    "csv_pergunta": "Write the plain-text CSV? [y/N] ",
+    "csv_cancelado": "CSV not written: confirmation only counts on a terminal. In scripts, use --yes.",
+    "csv_gravado": "CSV written to {caminho} ({n} items, readable only by you). Delete it as soon as you are done.",
+    "gravado": "Vault exported to {caminho} ({n} items, encrypted with the export passphrase). To open it: coffre export open {caminho_shell}, or age -d {caminho_shell}.",
+    "item_nao_encontrado": "Item '{chave}' is not in this export.",
+    "uso": "Use coffre export VAULT --out FILE, or coffre export open FILE.",
+    "acima_do_teto": "The file asks for a passphrase cost above what coffre accepts (factor {fator}, over 2 GiB of memory). If you made it on a very fast machine, open it with age -d.",
+    "senha_ilegivel": "The first line of standard input is not UTF-8 text: send the export passphrase as text.",
+    "csv_permissao": "The file system of {caminho} does not keep the owner-only permission (FAT flash drive, network share…): the plain-text CSV was deleted. Write it to a folder on your own disk.",
+    "permissao_aberta": "Warning: the file system of {caminho} does not keep the owner-only permission; other users of this machine can read the encrypted file (it is still protected by the passphrase)."
   }
 }

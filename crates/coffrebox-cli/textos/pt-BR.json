@@ -651,6 +651,34 @@
         "help": "Mostra a ajuda",
         "version": "Mostra a versão"
       }
+    },
+    "export": {
+      "about": "Exporta um cofre num arquivo cifrado com senha (age), ou em CSV",
+      "long_about": "Grava o cofre inteiro num arquivo age cifrado com uma senha de exportação, pedida duas vezes (mínimo 12 caracteres). Não é a senha mestra: o arquivo abre sem o servidor e sem a conta, com `coffre export open` ou com qualquer ferramenta age (`age -d`). Com --csv, grava em texto puro, só depois de uma confirmação. O arquivo nasce só para você (0600) e nunca substitui outro. Um cofre chamado \"open\" é exportado pelo ID dele.",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "saida": "Arquivo de saída (não pode existir)",
+        "csv": "Grava em CSV, em texto puro (pede confirmação)",
+        "yes": "Confirma o CSV sem perguntar (o aviso sai no stderr)",
+        "passphrase_stdin": "Lê a senha da exportação da primeira linha da entrada padrão",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      },
+      "open": {
+        "about": "Abre um arquivo exportado, sem servidor e sem sessão",
+        "long_about": "Decifra o arquivo com a senha da exportação e lista os nomes dos itens. Com NOME, mostra um item, com as regras do `get` (fora do terminal, só com --reveal). Com --csv --out, converte para CSV depois da confirmação.",
+        "args": {
+          "arquivo": "Arquivo exportado",
+          "nome": "Nome do item a mostrar",
+          "reveal": "Permite a saída em claro para outro programa ou arquivo",
+          "csv": "Converte para CSV, em texto puro (pede confirmação)",
+          "saida": "Arquivo CSV de saída (não pode existir)",
+          "yes": "Confirma o CSV sem perguntar (o aviso sai no stderr)",
+          "passphrase_stdin": "Lê a senha da exportação da primeira linha da entrada padrão",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      }
     }
   },
   "titulos": {
@@ -929,5 +957,33 @@
     "nao_avanca": "O servidor devolveu uma página que não avança; a leitura parou para não repetir para sempre. Tente de novo sem --all.",
     "so_a_credencial_atual": "'{nome}' teve a credencial trocada: o filtro mostra só a atual. Os eventos das anteriores aparecem sem --actor.",
     "servidor_sem_filtros": "Este servidor é anterior à paginação e aos filtros da auditoria: a lista viria sem filtro. Atualize o servidor ou rode sem --since, --until, --actor, --action, --limit e --all."
+  },
+  "export": {
+    "senha": "Senha da exportação (mínimo 12 caracteres): ",
+    "senha_de_novo": "Repita a senha da exportação: ",
+    "senha_abrir": "Senha da exportação: ",
+    "senhas_diferentes": "As duas senhas não conferem. Nada foi exportado.",
+    "sem_terminal": "Sem terminal para pedir a senha: passe --passphrase-stdin e mande a senha na primeira linha da entrada padrão.",
+    "senha_vazia": "A primeira linha da entrada padrão está vazia: mande a senha da exportação nela.",
+    "senha_curta": "A senha da exportação precisa de pelo menos {minimo} caracteres. Fora do Coffrebox, ela é a única proteção do arquivo.",
+    "senha_errada": "Senha errada: este arquivo não abre com ela.",
+    "custo_excessivo": "O arquivo pede mais trabalho de senha do que este aparelho aceita: abra-o num aparelho mais rápido.",
+    "nao_e_export": "Este arquivo não é uma exportação do Coffrebox, ou está danificado.",
+    "nao_e_senha": "Este arquivo age foi cifrado para chaves, não com senha: abra-o com o age e a chave dele.",
+    "corrompido": "O arquivo está danificado: o conteúdo não confere com a cifra.",
+    "versao_desconhecida": "Formato de exportação desconhecido (versão {versao}): atualize a CLI.",
+    "ilegivel": "Não foi possível ler {caminho}: {erro}",
+    "grande_demais": "{caminho} é grande demais para uma exportação do Coffrebox.",
+    "csv_risco": "Atenção: o CSV guarda todos os segredos do cofre em texto puro. Qualquer pessoa ou programa que ler o arquivo vê tudo, e planilhas podem executar como fórmula um campo que comece com =, +, -, @, tabulação ou retorno de carro. Apague o arquivo assim que terminar.",
+    "csv_pergunta": "Gravar o CSV em texto puro? [s/N] ",
+    "csv_cancelado": "CSV não gravado: a confirmação só vale no terminal. Em scripts, use --yes.",
+    "csv_gravado": "CSV gravado em {caminho} ({n} itens, só você pode ler). Apague-o assim que terminar.",
+    "gravado": "Cofre exportado em {caminho} ({n} itens, cifrado com a senha da exportação). Para abrir: coffre export open {caminho_shell}, ou age -d {caminho_shell}.",
+    "item_nao_encontrado": "Item '{chave}' não está nesta exportação.",
+    "uso": "Use coffre export COFRE --out ARQUIVO, ou coffre export open ARQUIVO.",
+    "acima_do_teto": "O arquivo pede um custo de senha acima do que o coffre aceita (fator {fator}, mais de 2 GiB de memória). Se você o gerou numa máquina muito rápida, abra-o com age -d.",
+    "senha_ilegivel": "A primeira linha da entrada padrão não é texto UTF-8: mande a senha da exportação como texto.",
+    "csv_permissao": "O sistema de arquivos de {caminho} não guarda a permissão só para você (pendrive FAT, pasta de rede…): o CSV em texto puro foi apagado. Grave numa pasta do seu disco.",
+    "permissao_aberta": "Aviso: o sistema de arquivos de {caminho} não guarda a permissão só para você; outros usuários desta máquina podem ler o arquivo cifrado (ele continua protegido pela senha)."
   }
 }
