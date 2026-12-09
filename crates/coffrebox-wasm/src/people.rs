@@ -15,6 +15,7 @@ use coffrebox_core::manifest::{
 };
 use coffrebox_core::password_change::{self, PasswordChangeError};
 use coffrebox_core::password_policy::check_master_password;
+use coffrebox_core::pin::{open_with_pin, seal_with_pin};
 use coffrebox_core::snapshot::EncryptedSnapshot;
 use coffrebox_core::trust::{TrustStore, TrustedVault, verify_vault_for_user};
 use coffrebox_core::vault::{
@@ -1024,12 +1025,16 @@ pub fn session_fingerprint(session_json: &str) -> Result<String, WasmError> {
 /// list and builds the token with the owner key **verified** against the local anchor (never the
 /// one the server sent). Returns `{"request": {...}, "token": "cfb1_app_...", "app_id": "..."}`:
 /// `request` goes to `POST /vaults/{id}/apps`; the token is shown once and never sent anywhere.
+///
+/// `expires_in_days` (1 to 365) goes in the request as the credential's validity; without it the
+/// server applies its default (90 days). The validity lives on the server, not in the token.
 #[wasm_bindgen]
 pub fn prepare_app_grant(
     session_json: &str,
     snapshot_json: &str,
     trust_state: &str,
     app_name: &str,
+    expires_in_days: Option<u32>,
 ) -> Result<String, WasmError> {
     let session: UnlockedWebSession = serde_json::from_str(session_json)
         .map_err(|_| WasmError::msg("[FORMAT] invalid session"))?;
@@ -1040,6 +1045,11 @@ pub fn prepare_app_grant(
     if name.is_empty() || name.chars().count() > 128 {
         return Err(WasmError::msg(
             "[FORMAT] the access name must have between 1 and 128 characters",
+        ));
+    }
+    if expires_in_days.is_some_and(|d| !(1..=365).contains(&d)) {
+        return Err(WasmError::msg(
+            "[FORMAT] the validity must be between 1 and 365 days",
         ));
     }
 
@@ -1076,20 +1086,24 @@ pub fn prepare_app_grant(
     let (roster_json, roster_sig) = roster.sign(&keyset).map_err(map_err)?;
     let token = creds.to_token();
 
+    let mut request = serde_json::json!({
+        "app_id": app_id,
+        "name": name,
+        "enc_public_key": creds.enc_public_envelope(),
+        "sign_public_key": creds.sign_public_envelope(),
+        "sealed_vk": sealed_vk,
+        "vk_sig": vk_sig,
+        "key_version": trusted.snapshot.key_version,
+        "member_roster": roster_json,
+        "member_roster_sig": roster_sig,
+    });
+    if let Some(dias) = expires_in_days {
+        request["expires_in_days"] = serde_json::json!(dias);
+    }
     serde_json::to_string(&serde_json::json!({
         "app_id": app_id,
         "token": token.as_str(),
-        "request": {
-            "app_id": app_id,
-            "name": name,
-            "enc_public_key": creds.enc_public_envelope(),
-            "sign_public_key": creds.sign_public_envelope(),
-            "sealed_vk": sealed_vk,
-            "vk_sig": vk_sig,
-            "key_version": trusted.snapshot.key_version,
-            "member_roster": roster_json,
-            "member_roster_sig": roster_sig,
-        },
+        "request": request,
     }))
     .map_err(|_| WasmError::msg("[FORMAT] failed to serialize application grant"))
 }
@@ -1127,4 +1141,59 @@ pub fn otpauth_qr_svg_path(uri: &str) -> Result<String, WasmError> {
     }
     serde_json::to_string(&serde_json::json!({ "size": size, "path": path }))
         .map_err(|_| WasmError::msg("[FORMAT] failed to serialize QR code"))
+}
+
+/// What the extension keeps under the PIN: the opened key pairs and the session token (`"v": 1`).
+#[derive(Serialize, Deserialize)]
+struct PinPlaintext {
+    v: u32,
+    session: UnlockedWebSession,
+    token: String,
+}
+
+const PIN_WRONG: &str = "[PIN_WRONG] the PIN does not open this envelope";
+/// Version of the JSON kept under the PIN (rule 3 of `docs/CRYPTO.md` §1).
+const PIN_PLAINTEXT_V: u32 = 1;
+/// Prefix of a person's session token, as the server issues it.
+const USER_TOKEN_PREFIX: &str = "cfb1_ust_";
+
+/// Seals the opened session (`unlock_user_session` JSON) and the session token under the PIN, for
+/// the session's own `user_id`: `cfb1.pin.` envelope, kept by the extension only in the browser's
+/// memory (`docs/CRYPTO.md` §5.7).
+#[wasm_bindgen]
+pub fn pin_seal(pin: &str, session_json: &str, token: &str) -> Result<String, WasmError> {
+    let session: UnlockedWebSession = serde_json::from_str(session_json)
+        .map_err(|_| WasmError::msg("[FORMAT] invalid session"))?;
+    if !token.starts_with(USER_TOKEN_PREFIX) || token.len() > 512 {
+        return Err(WasmError::msg("[FORMAT] invalid session token"));
+    }
+    let user_id = session.user_id;
+    let plaintext = Zeroizing::new(
+        serde_json::to_vec(&PinPlaintext {
+            v: PIN_PLAINTEXT_V,
+            session,
+            token: token.to_owned(),
+        })
+        .map_err(|_| WasmError::msg("[FORMAT] invalid session"))?,
+    );
+    seal_with_pin(pin, user_id, &plaintext).map_err(map_err)
+}
+
+/// Opens a PIN envelope sealed for `user_id` and returns `{"session": …, "token": …}`. Every
+/// failure (wrong PIN, another person, tampered or malformed envelope) is the same `[PIN_WRONG]`,
+/// and the extension counts an attempt either way.
+#[wasm_bindgen]
+pub fn pin_open(pin: &str, user_id_str: &str, envelope: &str) -> Result<String, WasmError> {
+    let user_id = parse_uuid(user_id_str).map_err(|_| WasmError::msg(PIN_WRONG))?;
+    let claro = open_with_pin(pin, user_id, envelope).map_err(|_| WasmError::msg(PIN_WRONG))?;
+    let aberto: PinPlaintext =
+        serde_json::from_slice(&claro).map_err(|_| WasmError::msg(PIN_WRONG))?;
+    if aberto.v != PIN_PLAINTEXT_V || aberto.session.user_id != user_id {
+        return Err(WasmError::msg(PIN_WRONG));
+    }
+    serde_json::to_string(&serde_json::json!({
+        "session": aberto.session,
+        "token": aberto.token,
+    }))
+    .map_err(|_| WasmError::msg(PIN_WRONG))
 }

@@ -4,6 +4,8 @@
 mod i18n;
 #[macro_use]
 mod contrato;
+mod auditoria;
+mod credencial;
 mod doctor;
 mod executar;
 mod importar;
@@ -328,6 +330,22 @@ enum Commands {
     },
     // Confere a instalação, a sessão, o servidor e o projeto, sem gravar nada
     Doctor,
+    // Mostra a trilha de auditoria de um cofre (quem pode dar acesso ao cofre)
+    Audit {
+        vault: String,
+        #[arg(long, value_name = "WHEN")]
+        since: Option<String>,
+        #[arg(long, value_name = "WHEN")]
+        until: Option<String>,
+        #[arg(long, value_name = "EMAIL_OR_APP")]
+        actor: Option<String>,
+        #[arg(long, value_name = "ACTION")]
+        action: Option<String>,
+        #[arg(long, value_name = "N")]
+        limit: Option<u32>,
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
 }
 
 // Ações sensíveis da conta. Todas, menos `codigos`, pedem a senha mestra de novo e um código do
@@ -407,6 +425,21 @@ enum AppSubcommand {
         nome: String,
         #[arg(long)]
         vault: String,
+        // Validade: 30d, 6m, 1y ou dias (padrão 90, máximo 365)
+        #[arg(long, value_name = "DURATION")]
+        expires: Option<String>,
+    },
+    // Troca a credencial sem trocar a chave do cofre; a antiga vale durante a janela
+    Rotate {
+        #[arg(value_name = "NAME")]
+        nome: String,
+        #[arg(long)]
+        vault: String,
+        // Janela em que a antiga ainda vale: 24h, 3d ou horas (padrão 24h, máximo 7d)
+        #[arg(long, value_name = "DURATION")]
+        grace: Option<String>,
+        #[arg(long, value_name = "DURATION")]
+        expires: Option<String>,
     },
     Ls {
         #[arg(long)]
@@ -555,7 +588,17 @@ async fn executar(cli: Cli) -> Result<()> {
         Commands::Rm { vault, chave } => cmd_item_rm(&http, &vault, &chave).await,
         Commands::History { vault, chave } => cmd_item_history(&http, &vault, &chave).await,
         Commands::App { sub } => match sub {
-            AppSubcommand::Create { nome, vault } => cmd_app_create(&http, &vault, &nome).await,
+            AppSubcommand::Create {
+                nome,
+                vault,
+                expires,
+            } => cmd_app_create(&http, &vault, &nome, expires.as_deref()).await,
+            AppSubcommand::Rotate {
+                nome,
+                vault,
+                grace,
+                expires,
+            } => cmd_app_rotate(&http, &vault, &nome, grace.as_deref(), expires.as_deref()).await,
             AppSubcommand::Ls { vault } => cmd_app_ls(&http, &vault).await,
             AppSubcommand::Revoke { nome, vault } => cmd_app_revoke(&http, &vault, &nome).await,
         },
@@ -585,6 +628,29 @@ async fn executar(cli: Cli) -> Result<()> {
         } => cmd_env(&http, vault.as_deref(), formato, reveal).await,
         Commands::Completions { shell } => cmd_completions(shell),
         Commands::Doctor => doctor::cmd_doctor(&http).await,
+        Commands::Audit {
+            vault,
+            since,
+            until,
+            actor,
+            action,
+            limit,
+            all,
+        } => {
+            auditoria::cmd_audit(
+                &http,
+                &vault,
+                auditoria::Opcoes {
+                    desde: since,
+                    ate: until,
+                    quem: actor,
+                    acao: action,
+                    limite: limit,
+                    todas: all,
+                },
+            )
+            .await
+        }
     }
 }
 
@@ -3111,15 +3177,31 @@ async fn cmd_item_history(http: &reqwest::Client, vault_ref: &str, chave: &str) 
     Ok(())
 }
 
-async fn cmd_app_create(http: &reqwest::Client, vault_ref: &str, nome: &str) -> Result<()> {
-    let sess = load_session()?;
-    let keyset = session_keyset(&sess)?;
-    let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
-    let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    require_owner(&trusted, &sess, t("acao.registrar_apps"))?;
+/// `--expires` em dias, ou a recusa com código de uso.
+fn dias_de_validade(expires: Option<&str>) -> Result<Option<u32>> {
+    expires
+        .map(|texto| {
+            credencial::dias_do_expires(texto).ok_or_else(|| {
+                falha(
+                    Codigo::Uso,
+                    tr!("app.expires_invalido", valor = tela::linha(texto)),
+                )
+            })
+        })
+        .transpose()
+}
+
+/// Credencial nova para o cofre: chaves geradas aqui, VK selada para ela e a lista assinada com
+/// ela. Devolve o corpo do pedido (criação ou troca), as credenciais e a versão da lista.
+fn credencial_nova(
+    sess: &StoredCliSession,
+    keyset: &UserKeyset,
+    trusted: &TrustedVault,
+    vault_id: Uuid,
+    nome: &str,
+) -> Result<(serde_json::Value, AppCredentials, u32)> {
     let vk = &trusted.vault_key;
     let dec = &trusted.snapshot;
-
     let app_id = random_uuid_v4()?;
     // A âncora do token é a chave do dono verificada localmente, nunca a que veio do servidor.
     let creds = AppCredentials::generate(app_id, trusted.owner_sign_public_key)?;
@@ -3130,34 +3212,57 @@ async fn cmd_app_create(http: &reqwest::Client, vault_ref: &str, nome: &str) -> 
         vault_id,
         app_id,
         dec.key_version,
-        &keyset,
+        keyset,
     )?;
     // A aplicação entra na lista assinada: nas rotações, só quem está nela recebe a nova VK.
     let roster = trusted.roster_with_app(
         sess.user_id,
-        &keyset,
+        keyset,
         RosterApp {
             app_id,
             enc_pub: creds.enc_public_envelope(),
             sign_pub: creds.sign_public_envelope(),
         },
     )?;
-    let (roster_json, roster_sig) = roster.sign(&keyset)?;
+    let (roster_json, roster_sig) = roster.sign(keyset)?;
+    let corpo = serde_json::json!({
+        "app_id": app_id,
+        "name": nome,
+        "enc_public_key": creds.enc_public_envelope(),
+        "sign_public_key": creds.sign_public_envelope(),
+        "sealed_vk": sealed_vk,
+        "vk_sig": vk_sig,
+        "key_version": dec.key_version,
+        "member_roster": roster_json,
+        "member_roster_sig": roster_sig,
+    });
+    Ok((corpo, creds, roster.roster_version))
+}
+
+async fn cmd_app_create(
+    http: &reqwest::Client,
+    vault_ref: &str,
+    nome: &str,
+    expires: Option<&str>,
+) -> Result<()> {
+    let dias = dias_de_validade(expires)?;
+    let sess = load_session()?;
+    let keyset = session_keyset(&sess)?;
+    let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
+    let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
+    require_owner(&trusted, &sess, t("acao.registrar_apps"))?;
+    let dec = &trusted.snapshot;
+    let (mut corpo, creds, roster_version) =
+        credencial_nova(&sess, &keyset, &trusted, vault_id, nome)?;
+    if let Some(dias) = dias {
+        corpo["expires_in_days"] = json!(dias);
+    }
+    let app_id = creds.app_id();
 
     let resp = http
         .post(format!("{}/api/v1/vaults/{vault_id}/apps", sess.server_url))
         .bearer_auth(&sess.access_token)
-        .json(&serde_json::json!({
-            "app_id": app_id,
-            "name": nome,
-            "enc_public_key": creds.enc_public_envelope(),
-            "sign_public_key": creds.sign_public_envelope(),
-            "sealed_vk": sealed_vk,
-            "vk_sig": vk_sig,
-            "key_version": dec.key_version,
-            "member_roster": roster_json,
-            "member_roster_sig": roster_sig,
-        }))
+        .json(&corpo)
         .send()
         .await?;
 
@@ -3167,18 +3272,182 @@ async fn cmd_app_create(http: &reqwest::Client, vault_ref: &str, nome: &str) -> 
         })
         .await);
     }
-    record_local_write(
+    // O servidor já gravou: daqui em diante nada pode impedir que o token novo saia.
+    let resposta = resposta_da_gravacao(resp).await;
+    sem_perder_o_token(record_local_write(
         &sess,
         vault_id,
         dec.revision,
         dec.key_version,
-        roster.roster_version,
-    )?;
+        roster_version,
+    ));
 
     let tok = creds.to_token();
+    let vence = credencial::data(&resposta["expires_at"]);
     eprintln!("{}", tr!("app.criada", nome = nome, app_id = app_id));
+    if let Some(vence) = vence {
+        eprintln!("{}", tr!("app.vale_ate", data = credencial::local(vence)));
+    }
     emitir(
-        || json!({ "app_id": app_id, "name": nome, "token": *tok }),
+        || json!({ "app_id": app_id, "name": nome, "token": *tok, "expires_at": resposta["expires_at"] }),
+        || tok.to_string(),
+    );
+    Ok(())
+}
+
+/// Depois que o servidor gravou a credencial: a resposta, avisando se não deu para lê-la (a
+/// validade some da saída, mas a credencial vale).
+async fn resposta_da_gravacao(resp: reqwest::Response) -> serde_json::Value {
+    match resp.json::<serde_json::Value>().await {
+        Ok(v) => v,
+        Err(_) => {
+            eprintln!("{}", t("app.resposta_ilegivel"));
+            serde_json::Value::Null
+        }
+    }
+}
+
+/// Uma falha local depois do commit no servidor vira aviso: o token novo já vale e, se não saísse,
+/// estaria perdido (na troca, com a janela da antiga correndo).
+fn sem_perder_o_token(r: Result<()>) {
+    if let Err(erro) = r {
+        eprintln!("{}", tr!("app.aviso_estado_local", erro = erro));
+    }
+}
+
+/// A credencial de nome (ou id) dado que pode ser trocada: não revogada e sem troca em andamento.
+/// Vencida também (decisão do dono, 08/12/2026): a nova pega o nome.
+fn credencial_a_trocar(apps: &serde_json::Value, nome_ou_id: &str) -> Option<(Uuid, String)> {
+    let agora = chrono::Utc::now();
+    apps["apps"].as_array()?.iter().find_map(|a| {
+        let alvo =
+            a["app_id"].as_str() == Some(nome_ou_id) || a["name"].as_str() == Some(nome_ou_id);
+        let ativa = matches!(
+            credencial::Estado::da_lista(a, agora),
+            credencial::Estado::Ativa { .. }
+                | credencial::Estado::SemValidade
+                | credencial::Estado::Vencida
+        );
+        if !(alvo && ativa) {
+            return None;
+        }
+        let id = serde_json::from_value(a["app_id"].clone()).ok()?;
+        Some((id, a["name"].as_str()?.to_string()))
+    })
+}
+
+/// `app rotate` (RF-14): credencial nova com o mesmo nome e validade nova; a antiga vale até o fim
+/// da janela e então o servidor a recusa. Não troca a chave do cofre: credencial vazada é
+/// `app revoke`.
+async fn cmd_app_rotate(
+    http: &reqwest::Client,
+    vault_ref: &str,
+    nome_ou_id: &str,
+    grace: Option<&str>,
+    expires: Option<&str>,
+) -> Result<()> {
+    let dias = dias_de_validade(expires)?;
+    let horas = grace
+        .map(|texto| {
+            credencial::horas_do_grace(texto).ok_or_else(|| {
+                falha(
+                    Codigo::Uso,
+                    tr!("app.grace_invalido", valor = tela::linha(texto)),
+                )
+            })
+        })
+        .transpose()?;
+    let sess = load_session()?;
+    let keyset = session_keyset(&sess)?;
+    let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
+    let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
+    require_owner(&trusted, &sess, t("acao.trocar_apps"))?;
+
+    let resp = http
+        .get(format!("{}/api/v1/vaults/{vault_id}/apps", sess.server_url))
+        .bearer_auth(&sess.access_token)
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        return Err(falha_da_resposta(resp, |st, _| tr!("app.falha_listar", status = st)).await);
+    }
+    let apps: serde_json::Value = resp.json().await?;
+    let (antiga, nome_da_antiga) = credencial_a_trocar(&apps, nome_ou_id).ok_or_else(|| {
+        falha(
+            Codigo::NaoEncontrado,
+            tr!(
+                "app.nao_encontrada_para_trocar",
+                nome_ou_id = tela::linha(nome_ou_id)
+            ),
+        )
+    })?;
+
+    let dec = &trusted.snapshot;
+    let (mut corpo, creds, roster_version) =
+        credencial_nova(&sess, &keyset, &trusted, vault_id, &nome_da_antiga)?;
+    if let Some(dias) = dias {
+        corpo["expires_in_days"] = json!(dias);
+    }
+    if let Some(horas) = horas {
+        corpo["grace_hours"] = json!(horas);
+    }
+    let resp = http
+        .post(format!(
+            "{}/api/v1/vaults/{vault_id}/apps/{antiga}/rotate",
+            sess.server_url
+        ))
+        .bearer_auth(&sess.access_token)
+        .json(&corpo)
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        return Err(
+            falha_da_resposta(resp, |st, txt| tr!("app.falha_trocar", st = st, txt = txt)).await,
+        );
+    }
+    // O servidor já gravou: daqui em diante nada pode impedir que o token novo saia.
+    let resposta = resposta_da_gravacao(resp).await;
+    sem_perder_o_token(record_local_write(
+        &sess,
+        vault_id,
+        dec.revision,
+        dec.key_version,
+        roster_version,
+    ));
+
+    let nome = resposta["name"]
+        .as_str()
+        .unwrap_or(&nome_da_antiga)
+        .to_string();
+    let tok = creds.to_token();
+    eprintln!(
+        "{}",
+        tr!(
+            "app.trocada",
+            nome = tela::linha(&nome),
+            app_id = creds.app_id()
+        )
+    );
+    match credencial::data(&resposta["previous"]["retires_at"]) {
+        // A antiga já tinha vencido: a janela não passa do vencimento, e ela não vale mais.
+        Some(ate) if ate <= chrono::Utc::now() => eprintln!("{}", t("app.antiga_ja_nao_vale")),
+        Some(ate) => eprintln!(
+            "{}",
+            tr!("app.antiga_vale_ate", data = credencial::local(ate))
+        ),
+        None => {}
+    }
+    eprintln!("{}", t("app.vazou_use_revoke"));
+    emitir(
+        || {
+            json!({
+                "app_id": creds.app_id(),
+                "name": nome,
+                "token": *tok,
+                "expires_at": resposta["expires_at"],
+                "previous": resposta["previous"],
+            })
+        },
         || tok.to_string(),
     );
     Ok(())
@@ -3209,17 +3478,34 @@ async fn cmd_app_ls(http: &reqwest::Client, vault_ref: &str) -> Result<()> {
         return Err(falha_da_resposta(resp, |st, _| tr!("app.falha_listar", status = st)).await);
     }
     let body: serde_json::Value = resp.json().await?;
-    let apps: Vec<&serde_json::Value> = body["apps"].as_array().into_iter().flatten().collect();
+    let agora = chrono::Utc::now();
+    let lista: &[serde_json::Value] = body["apps"].as_array().map_or(&[], Vec::as_slice);
+    let mapa = credencial::por_id(lista);
+    let apps: Vec<(&serde_json::Value, credencial::Estado)> = lista
+        .iter()
+        .map(|a| (a, credencial::Estado::da_lista(a, agora)))
+        .collect();
+    // RF-13.3, RF-14.4: o estado de cada credencial; a antiga de uma troca aparece com o nome da
+    // cadeia, sem o sufixo do servidor. `status` segue o contrato da 0.6.0 (revogada ou não) e o
+    // estado detalhado vai em `state` (decisão do dono, 08/12/2026).
     let dados: Vec<serde_json::Value> = apps
         .iter()
-        .map(|a| {
+        .map(|(a, estado)| {
             json!({
                 "app_id": a["app_id"],
+                // `name` é o do servidor, único, como na 0.6.0 (a antiga de uma troca vem com o
+                // sufixo); o da cadeia vai em `chain_name` (decisão do dono, 08/12/2026).
                 "name": a["name"],
+                "chain_name": credencial::nome_da_cadeia(a, &mapa),
                 "status": if a["revoked_at"].is_null() { "active" } else { "revoked" },
+                "state": estado.codigo(),
                 "key_version": a["key_version"],
                 "created_at": a["created_at"],
                 "last_seen_at": a["last_seen_at"],
+                "expires_at": a["expires_at"],
+                "retires_at": a["retires_at"],
+                "replaced_by": a["replaced_by"],
+                "replaces_app_id": a["replaces_app_id"],
             })
         })
         .collect();
@@ -3227,17 +3513,12 @@ async fn cmd_app_ls(http: &reqwest::Client, vault_ref: &str) -> Result<()> {
         || json!({ "vault_id": vault_id, "apps": dados }),
         || {
             apps.iter()
-                .map(|a| {
-                    let state = if a["revoked_at"].is_null() {
-                        t("app.ativa")
-                    } else {
-                        t("app.revogada")
-                    };
+                .map(|(a, estado)| {
                     format!(
                         "{}\t{}\t{}\tkv={}",
                         tela::linha(a["app_id"].as_str().unwrap_or("")),
-                        tela::linha(a["name"].as_str().unwrap_or("")),
-                        state,
+                        tela::linha(credencial::nome_da_cadeia(a, &mapa)),
+                        estado.texto(agora),
                         a["key_version"].as_i64().unwrap_or(0)
                     )
                 })
@@ -3276,10 +3557,12 @@ async fn build_rotation_payload(
         .await?
         .json()
         .await?;
+    // Só as que ainda autenticam recebem a nova chave: vencidas e substituídas ficam de fora.
+    let agora = chrono::Utc::now();
     let mut active_apps = Vec::new();
     if let Some(arr) = apps_resp["apps"].as_array() {
         for a in arr {
-            if !a["revoked_at"].is_null() {
+            if !credencial::Estado::da_lista(a, agora).vale() {
                 continue;
             }
             if let Ok(aid) = serde_json::from_value::<Uuid>(a["app_id"].clone()) {

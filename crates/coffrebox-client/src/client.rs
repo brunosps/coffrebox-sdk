@@ -29,12 +29,30 @@ struct TokenResponse {
     access_token: String,
     vault_id: Uuid,
     expires_in: u64,
+    /// Validity of the credential itself (servers from 0.7 on); absent on older servers.
+    #[serde(default)]
+    app_expires_at: Option<String>,
+    #[serde(default)]
+    app_retires_at: Option<String>,
 }
 
 struct AccessSession {
     token: SecretString,
     vault_id: Uuid,
     expires_at: Instant,
+    validity: CredentialValidity,
+}
+
+/// Validity of the application credential, as the server reported it at the last token exchange.
+/// Times are RFC 3339 in UTC, whole seconds (`2026-12-08T15:04:05Z`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CredentialValidity {
+    /// When the credential expires. `None`: no expiry (created before servers had one) or a
+    /// server that does not report it.
+    pub expires_at: Option<String>,
+    /// While a `coffre app rotate` window is open, when this (old) credential stops working.
+    pub retires_at: Option<String>,
 }
 
 struct MemoryState {
@@ -299,6 +317,20 @@ impl Client {
             .unwrap_or(false)
     }
 
+    /// Validity of this application credential (expiry and, during a rotation, when it retires), from
+    /// the last token exchange with the server. `None` until the client has talked to the server
+    /// (for example, when it started from the disk cache while offline), after [`Client::close`] and
+    /// after the server refused the credential ([`Error::Revoked`]). The blocking client does not
+    /// expose it.
+    pub async fn credential_validity(&self) -> Option<CredentialValidity> {
+        self.inner
+            .session
+            .lock()
+            .await
+            .as_ref()
+            .map(|s| s.validity.clone())
+    }
+
     /// Checks the server now (a `304 Not Modified` costs almost nothing).
     pub async fn refresh(&self) -> Result<(), Error> {
         if self.inner.closed.load(Ordering::SeqCst) {
@@ -454,6 +486,10 @@ impl Client {
             token: access.clone(),
             vault_id: tok_body.vault_id,
             expires_at: Instant::now() + ttl,
+            validity: CredentialValidity {
+                expires_at: tok_body.app_expires_at,
+                retires_at: tok_body.app_retires_at,
+            },
         });
         Ok((access, tok_body.vault_id))
     }

@@ -536,7 +536,9 @@ performs, atomically:
    server's `/members` and `/apps` lists never add recipients or swap keys; `/apps` can only take
    applications out of the rotation (at worst it denies access to an application, but never
    receives the VK). An application that is active on the server but missing from the signed
-   roster does not receive the new key and triggers a warning;
+   roster does not receive the new key and triggers a warning. An expired or replaced application
+   (§6.2) is left out too: the client does not seal the new VK to it, and the server would not
+   store it;
 5. Builds and signs the new manifest (`revision + 1`, `key_version + 1`) and the new
    `MemberRoster` (`roster_version + 1`, without whoever left) and sends everything to the server
    in a single transaction with optimistic concurrency control (`expected_revision`).
@@ -653,17 +655,18 @@ the installed folder controls the extension (installation is manual, with no sto
    | Where | What |
    |---|---|
    | background page memory | opened keyset, token, decrypted snapshots |
-   | `storage.session` (browser memory; gone when the browser closes) | key id, encrypted session, encrypted pending sign-in (`auth_key` + `kek` between password and code, up to 5 min), encrypted pending saves (logins submitted on sites awaiting a decision, up to 5 min), tab ids with a pending save (plaintext ids only) |
+   | `storage.session` (browser memory; gone when the browser closes) | key id, encrypted session, encrypted pending sign-in (`auth_key` + `kek` between password and code, up to 5 min), encrypted pending saves (logins submitted on sites awaiting a decision, up to 5 min), tab ids with a pending save (plaintext ids only), `cfb_cifrado_pin` (the PIN-locked copy, see (8)), `cfb_pin_pulado` ("Not now" for the PIN in this session, plaintext) |
    | extension IndexedDB (disk) | the non-extractable AES-GCM key |
-   | `storage.local` (disk) | server address, last e-mail used, `cfb_trust_<user_id>` (`cfb1.trust.`) |
+   | `storage.local` (disk) | server address, last e-mail used, `cfb_trust_<user_id>` (`cfb1.trust.`), `cfb_pin_ligado` (only `true`: the PIN is turned on in Settings) |
 
    Nothing reaches the disk in plaintext: `storage.session` is not written to disk and the
    IndexedDB key alone opens nothing. Reading the browser's memory while the vault is open is the
    "compromised device while unlocked" case (§2.2).
 3. **Locking:** closing the browser (`storage.session` is gone) or the popup's lock button.
    Locking clears memory, `storage.session` and the IndexedDB key and revokes the token
-   (`POST /auth/logout`). An expired or revoked token (`401`) also locks. By the project owner's
-   decision there is no inactivity lock.
+   (`POST /auth/logout`). An expired or revoked token (`401`) also locks. Without a PIN there is no
+   inactivity lock (the project owner's decision). With the PIN in effect (8), the lock button,
+   inactivity and a locked screen lock to the PIN, without revoking the token.
 4. **Autofill:** only after a click in the popup (`activeTab` + `scripting`), only in the top
    frame (`frameIds: [0]`, never iframes) and only when the tab address, read from the browser
    API, belongs to the item's site: same registrable domain per the Public Suffix List (including
@@ -702,6 +705,61 @@ the installed folder controls the extension (installation is manual, with no sto
    person uses Coffrebox and has a login saved for that site) and, as with any manager that fills
    from the page, a script of the page itself (XSS) that lures a click on a row receives that
    site's logins.
+8. **PIN (extension 0.3.0, optional in Settings):** unlocks the extension again within the same
+   browser session, after the full sign-in. Turning it on stores only `cfb_pin_ligado: true` in
+   `storage.local`; the PIN, a hash of it or a verifier never reach the disk. With the PIN typed
+   (when turning it on, when changing it or, in a new browser session, right after the full
+   sign-in), the background page calls `pin_seal` (the core's `pin` module, rule 2 of §1) on
+   `{"v": 1, "session": opened_keys, "token": token}`: `"cfb1.pin." || b64url(salt_16 || nonce_24
+   || XChaCha20-Poly1305(key, nonce, plaintext, AAD "coffrebox/v1/extension-pin" || user_id_16))`,
+   with `key = Argon2id v0x13(PIN, salt, m = 64 MiB, t = 3, p = 1)`, the master-password defaults.
+   The PIN has 6 to 12 ASCII digits. A wrong PIN, another person and a tampered envelope give the
+   same error (`[PIN_WRONG]`).
+   - **Where it lives:** `cfb_cifrado_pin` in `storage.session`, under the session key of (2):
+     `{ v: 1, cofre: "cfb1.pin.…", tentativas, expiraEm, servidor, email, userId }`. The keys and
+     the token are under the PIN; `expiraEm`, the server and the e-mail stay outside so an expired
+     session is erased without asking for the PIN and the PIN screen can show the account.
+   - **Locking to the PIN:** with the PIN in effect, the lock button, inactivity and a locked screen
+     clear the background page's memory and `storage.session`, except `cfb_cifrado_pin` and the
+     session key, without `POST /auth/logout`. Inactivity and a locked screen count when the system
+     reports them to the extension (`idle` after 15 minutes, and `locked`). Firefox does not emit
+     `locked`, so there only inactivity counts; on some Linux setups the system may not report
+     inactivity at all. The server session lasts until it expires (24 h at most); the PIN does not
+     extend it. Without a PIN in effect, none of this happens and (3) applies as before.
+   - **Unlocking:** every attempt stores `tentativas + 1` before deriving, in a single queue, so two
+     popups or a service worker restart do not reset the count. With the right PIN the keys and the
+     token go back to memory and the count resets. On the 5th error or "Sign in with the master
+     password", the extension erases everything (memory, `storage.session` and the IndexedDB key).
+     Since the token is under the PIN, it cannot revoke it: the server session expires by itself
+     within 24 h, and nobody holds the token except whoever cracks the PIN from a copy made earlier.
+     Closing the browser erases `storage.session`, and the PIN is gone until the next full sign-in.
+   - **WebAssembly memory:** the extension's (and the web vault's) WASM zeroes all heap memory it
+     frees (the `zeroizing-alloc` allocator, pinned version), the core zeroes Argon2id's 64 MiB
+     working memory for the master password and the PIN, and keys in the core's types and in
+     `chacha20poly1305` are zeroed when they go out of scope. The WASM stack does not go through the
+     allocator: what stays there is overwritten by later calls, with no guarantee of when. Without that, the copies of the keys and the token
+     that pass through the WASM in every call, and Argon2id's last block (which yields the PIN key
+     without guessing), would stay readable after locking. JavaScript strings cannot be zeroed: the
+     background page drops its references when locking, and what remains until garbage collection
+     is the case of someone reading the process memory (§2.2).
+   - **Why only within the same session:** the 5-attempt limit belongs to the extension, not to the
+     cryptography. With a copy of `cfb1.pin.` one can try PINs offline without a limit. Each guess
+     costs a 64 MiB Argon2id; a 6-digit PIN (one million combinations) falls within a few hours on
+     an ordinary computer and within minutes on many machines, and each extra digit multiplies the
+     time by 10. That is why the extension never writes the copy to disk and it is gone with the
+     browser: a PIN that survived a restart would be crackable offline from the disk.
+   - **What the PIN does not protect:** the PIN protects against someone opening the popup on a
+     computer left unlocked. It does not protect against someone left alone at the computer who
+     opens the extension's developer tools (in Chrome and Edge the manual install already turns
+     developer mode on): they can read `storage.session` and use the IndexedDB session key to take
+     the `cfb1.pin.` copy and attack it offline as above, or leave code in the background page that
+     captures the PIN and the keys at the next unlock (the same holds, without a PIN, for the master
+     password at the next sign-in). The system may also move `storage.session` to swap or to the
+     hibernation image, next to the IndexedDB key ("non-extractable" is an API rule, not protection
+     on disk): without disk encryption, the copy can be attacked from there. Against that: lock the
+     computer screen when leaving, use disk encryption, a PIN with more digits, no dates or
+     sequences, and lock for good ("Sign in with the master password") or close the browser when
+     leaving the computer for longer.
 
 ---
 
@@ -727,6 +785,14 @@ token     = "cfb1_app_" + b64url(body_112B || crc_4B)
   fully compromised server cannot sign manifests or VK envelopes the application accepts without
   the vault owner's Ed25519 private key. The CLI writes there the owner key it verified locally
   (§5.6), never the one that comes in the snapshot.
+- **Expiry and rotation live on the server, not in the token:** `expires_at` (90 days by default,
+  1 to 365, no "never"; credentials created before this have no expiry) and, on a rotation
+  (`coffre app rotate`), `retires_at` (a window of 0 to 168 h, 24 h by default) and the link to
+  the replaced application. The format above does not change. Expiry is access control, not
+  cryptography: a compromised server can extend it, but never opened anything without the
+  application's key. A rotation does not rotate the VK and does not give a leaked key a new
+  lease, because the server refuses to repeat the `app_id` or the keys of another application of
+  the vault; a leaked credential is still revoked (§5.5).
 
 ### 6.2 Ed25519 challenge-response and access token
 
@@ -741,7 +807,10 @@ token     = "cfb1_app_" + b64url(body_112B || crc_4B)
 3. `POST /api/v1/apps/auth/token { "app_id": "<uuid>", "nonce": "<b64url_32B>", "signature": "cfb1.sig.<b64url_64B>" }`
    - The server consumes the challenge atomically (only an unused, unexpired challenge for that
      `app_id` and nonce hash is accepted, and it is marked used in the same statement), refuses a
-     revoked application, verifies `sig` with `verify_strict` against the application's
+     revoked, expired (`401 app_expired`) or replaced application past its rotation window
+     (`401 app_replaced`) — a refusal that also applies to the challenge (recorded as
+     `app.auth.refused` in the vault's audit trail, at most once every 10 minutes per application
+     and reason) and to every request with an already issued access token — verifies `sig` with `verify_strict` against the application's
      registered signing key and issues an opaque access token `cfb1_at_<b64url_32B>` valid for
      **15 minutes (900 s)**, bound only to the application's `vault_id`.
    - The server stores **only `SHA-256(access_token_utf8)`**, never the token itself.

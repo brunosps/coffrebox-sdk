@@ -52,6 +52,15 @@ pub fn texto_em(idioma: Idioma, chave: &str) -> &'static str {
 pub fn texto(chave: &str) -> &'static str {
     texto_em(atual(), chave)
 }
+
+/// Como [`texto`], mas sem a chave devolve `None`: para textos de valores que vêm de fora, como as
+/// ações da auditoria (uma ação nova no servidor sai como veio).
+pub fn texto_se_houver(chave: &str) -> Option<&'static str> {
+    chave
+        .split('.')
+        .fold(catalogo(atual()), |obj, parte| &obj[parte])
+        .as_str()
+}
 /// `tr!`: os valores podem vir de fora (servidor, cofre, outros membros) e passam por `tela::linha`.
 pub fn formatar(chave: &str, valores: &[(&str, String)]) -> String {
     formatar_limpo(chave, valores, crate::tela::linha)

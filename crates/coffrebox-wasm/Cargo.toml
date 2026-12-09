@@ -20,7 +20,7 @@ app = []
 people = ["dep:qrcodegen"]
 
 [dependencies]
-coffrebox-core = { path = "../coffrebox-core", version = "0.3.0" }
+coffrebox-core = { path = "../coffrebox-core", version = "0.3.1" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
@@ -28,6 +28,12 @@ wasm-bindgen = { workspace = true }
 zeroize = { workspace = true }
 # QR code of the authenticator enrollment URI, drawn in the browser (people surface only).
 qrcodegen = { version = "1.8", optional = true }
+
+# In the browser, every freed buffer is zeroed before going back to the allocator: key pairs, the
+# session token and the master password pass through the WebAssembly heap in every call, and the
+# heap stays readable after the extension locks (docs/CRYPTO.md §5.7). Version pinned and reviewed.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+zeroizing-alloc = "=0.1.0"
 
 [[test]]
 name = "trust_anchor"
@@ -43,4 +49,8 @@ required-features = ["people"]
 
 [[test]]
 name = "web_vault_extras"
+required-features = ["people"]
+
+[[test]]
+name = "extension_pin"
 required-features = ["people"]

@@ -11,6 +11,13 @@
 use coffrebox_core::error::CoreError;
 use wasm_bindgen::prelude::*;
 
+/// Zeroes every freed allocation in the browser (`docs/CRYPTO.md` §5.7): without it, copies of the
+/// key pairs, the token and the master password stay in the WebAssembly heap after use.
+#[cfg(target_arch = "wasm32")]
+#[global_allocator]
+static ALLOC: zeroizing_alloc::ZeroAlloc<std::alloc::System> =
+    zeroizing_alloc::ZeroAlloc(std::alloc::System);
+
 #[cfg(feature = "app")]
 mod app;
 #[cfg(feature = "app")]

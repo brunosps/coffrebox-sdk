@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+- New `pin` module for the browser extension's PIN (`docs/CRYPTO.md` §5.7 in the repository):
+  `pin_is_valid` (6 to 12 ASCII digits), `seal_with_pin(pin, user_id, plaintext)` and
+  `open_with_pin(pin, user_id, envelope)`. The envelope is `cfb1.pin.`, with `Argon2id` (64 MiB,
+  `t = 3`, `p = 1`, the master-password defaults) and `XChaCha20-Poly1305`, the `user_id` bound in
+  the AAD. A wrong PIN, another `user_id` and a tampered envelope give the same `DecryptionFailed`.
+- `kdf::derive_account_keys` now zeroes Argon2id's working memory (64 MiB) after each derivation;
+  the `argon2` dependency gains its `zeroize` feature. Output is unchanged.
+
 ## 0.3.0
 
 Trust anchor for people's clients (CLI, web vault, browser extension): a shared vault opens only after

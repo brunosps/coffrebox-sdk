@@ -199,7 +199,8 @@
     "revogar_apps": "revogar aplicações",
     "convidar": "convidar pessoas",
     "confirmar": "confirmar membros",
-    "remover": "remover membros"
+    "remover": "remover membros",
+    "trocar_apps": "trocar credenciais de aplicações"
   },
   "app": {
     "falha_registrar": "Falha ao registrar aplicação (HTTP {st}): {txt}",
@@ -221,7 +222,25 @@
       "desconhecido": "O SDK retornou um erro desconhecido ({codigo}).",
       "COFFREBOX_NOT_A_FILE": "O item pedido é um segredo de texto, não um item de arquivo.",
       "COFFREBOX_INVALID_FILE": "O item de arquivo está danificado: o conteúdo não confere com o tamanho gravado."
-    }
+    },
+    "expires_invalido": "Validade inválida: {valor}. Use 30d, 6m, 1y ou um número de dias, até 365.",
+    "grace_invalido": "Janela de troca inválida: {valor}. Use 24h, 3d ou um número de horas, até 7 dias.",
+    "vale_ate": "Vale até {data}.",
+    "nao_encontrada_para_trocar": "Aplicação '{nome_ou_id}' não encontrada entre as que podem ser trocadas (não revogadas e sem troca em andamento).",
+    "falha_trocar": "Falha ao trocar a credencial (HTTP {st}): {txt}",
+    "trocada": "Credencial de '{nome}' trocada ({app_id}). Guarde a nova agora — ela não será mostrada novamente:",
+    "antiga_vale_ate": "A credencial antiga continua valendo até {data}: troque o COFFREBOX_TOKEN antes disso.",
+    "vazou_use_revoke": "Credencial vazada não se troca: revogue com `coffre app revoke`, que a mata na hora e troca a chave do cofre.",
+    "estado": {
+      "substituida": "substituída",
+      "vencida": "vencida",
+      "em_troca": "em troca até {ate}",
+      "sem_validade": "sem validade",
+      "ativa_vence": "ativa, vence em {dias} dias ({data})"
+    },
+    "resposta_ilegivel": "O servidor gravou a credencial, mas a resposta não pôde ser lida: confira a validade com `coffre app ls`.",
+    "aviso_estado_local": "Aviso: o estado local do cofre não foi gravado ({erro}). A credencial já vale no servidor; o próximo comando no cofre confere tudo de novo.",
+    "antiga_ja_nao_vale": "A credencial antiga já tinha vencido e não vale mais: ponha a nova no COFFREBOX_TOKEN."
   },
   "membro": {
     "falha_convidar": "Falha ao enviar convite (HTTP {st}): {txt}",
@@ -500,7 +519,8 @@
           "nome": "Nome",
           "vault": "Nome ou ID do cofre",
           "help": "Mostra a ajuda",
-          "version": "Mostra a versão"
+          "version": "Mostra a versão",
+          "expires": "Validade: 30d, 6m, 1y ou dias (padrão 90, máximo 365)"
         }
       },
       "ls": {
@@ -518,6 +538,18 @@
         "args": {
           "nome": "Nome ou ID da aplicação",
           "vault": "Nome ou ID do cofre",
+          "help": "Mostra a ajuda",
+          "version": "Mostra a versão"
+        }
+      },
+      "rotate": {
+        "about": "Troca a credencial sem trocar a chave do cofre; a antiga vale durante a janela (vazou? use revoke)",
+        "long_about": "Cria uma credencial nova com o mesmo nome e validade nova, e mostra a nova uma vez. A antiga continua valendo durante a janela de troca (--grace, padrão 24h, máximo 7d) e depois é recusada. Credencial vazada não se troca: use `coffre app revoke`, que a mata na hora e troca a chave do cofre. Uma credencial vencida também se troca: a nova pega o nome.",
+        "args": {
+          "nome": "Nome ou ID da aplicação",
+          "vault": "Nome ou ID do cofre",
+          "grace": "Janela em que a antiga vale: 24h, 3d ou horas (padrão 24h, máximo 7d)",
+          "expires": "Validade da nova: 30d, 6m, 1y ou dias (padrão 90, máximo 365)",
           "help": "Mostra a ajuda",
           "version": "Mostra a versão"
         }
@@ -604,7 +636,22 @@
         "version": "Mostra a versão"
       }
     },
-    "template": "{before-help}{about-with-newline}\nUso: {usage}\n\n{all-args}{after-help}"
+    "template": "{before-help}{about-with-newline}\nUso: {usage}\n\n{all-args}{after-help}",
+    "audit": {
+      "about": "Mostra a trilha de auditoria de um cofre",
+      "long_about": "Mostra quem fez o quê e quando no cofre, da mais nova para a mais antiga, com o IP. Só quem pode dar acesso ao cofre vê. Sem --all, mostra uma página.",
+      "args": {
+        "vault": "Nome ou ID do cofre",
+        "since": "Desde: 7d, 24h, 30min, 3m (meses), uma data (2026-12-01) ou RFC 3339",
+        "until": "Até (sem incluir): mesmo formato de --since",
+        "actor": "E-mail da pessoa ou nome da aplicação",
+        "action": "Só esta ação (ex.: app.rotate)",
+        "limit": "Eventos por página, de 1 a 500 (padrão 100)",
+        "all": "Percorre todas as páginas",
+        "help": "Mostra a ajuda",
+        "version": "Mostra a versão"
+      }
+    }
   },
   "titulos": {
     "uso": "Uso:",
@@ -797,7 +844,11 @@
       "resposta": "o servidor respondeu algo que a CLI não entende",
       "recusada": "o servidor recusou a credencial ({status} {code})",
       "outro_cofre": "o servidor mandou um cofre que não é o da credencial",
-      "cofre": "o cofre da credencial não passou na conferência: {erro}"
+      "cofre": "o cofre da credencial não passou na conferência: {erro}",
+      "vencida": "A credencial de aplicação venceu. Troque-a com `coffre app rotate` (a nova fica com o mesmo nome) e ponha a nova no COFFREBOX_TOKEN.",
+      "substituida": "Esta credencial foi trocada e a janela de troca fechou: use a nova (`coffre app ls` mostra a cadeia).",
+      "passo_use_a_nova": "Troque o COFFREBOX_TOKEN pela credencial nova antes do fim da janela.",
+      "passo_trocar": "Troque a credencial com `coffre app rotate` antes que ela vença."
     }
   },
   "importar": {
@@ -842,5 +893,41 @@
     },
     "pasta_grande": "{caminho} tem mais de {itens} arquivos ou mais de {maximo} KB, o máximo de uma importação. Nada foi gravado. Importe uma parte da pasta por vez.",
     "pasta_funda": "{caminho} tem pastas demais (mais de {entradas} entradas ou {niveis} níveis). Nada foi gravado. Importe uma parte da pasta por vez."
+  },
+  "auditoria": {
+    "falha": "Falha ao ler a auditoria (HTTP {st}): {txt}",
+    "data_invalida": "Data inválida: {valor}. Use 7d, 24h, 30min, 3m (meses), uma data (2026-12-01) ou RFC 3339.",
+    "limite_invalido": "--limit vai de 1 a 500.",
+    "quem_desconhecido": "Ninguém com o e-mail ou o nome '{quem}' neste cofre.",
+    "mais": "Há mais eventos: use --all para ver todos.",
+    "vazia": "Nenhum evento.",
+    "aplicacao": "aplicação {nome}",
+    "aplicacao_sem_nome": "aplicação sem nome",
+    "alguem": "alguém",
+    "acao": {
+      "app_auth_refused": "Aplicação recusada",
+      "app_auth_token": "Aplicação pediu acesso ao cofre",
+      "app_create": "Criou um acesso de sistema",
+      "app_revoke": "Revogou um acesso de sistema (chave trocada)",
+      "app_rotate": "Trocou a credencial de um acesso de sistema",
+      "member_confirm": "Deu acesso a uma pessoa",
+      "member_invite": "Convidou uma pessoa",
+      "member_invite_accept": "Aceitou o convite",
+      "member_remove": "Removeu uma pessoa (chave trocada)",
+      "vault_create": "Criou o cofre",
+      "vault_delete": "Apagou o cofre",
+      "vault_item_history_read": "Abriu o histórico de um item",
+      "vault_mutation": "Alterou o cofre",
+      "vault_snapshot_read": "Abriu o cofre",
+      "vault_snapshot_unchanged": "Conferiu o cofre (sem mudança)"
+    },
+    "motivo": {
+      "expired": "vencida",
+      "replaced": "substituída",
+      "revoked": "revogada"
+    },
+    "nao_avanca": "O servidor devolveu uma página que não avança; a leitura parou para não repetir para sempre. Tente de novo sem --all.",
+    "so_a_credencial_atual": "'{nome}' teve a credencial trocada: o filtro mostra só a atual. Os eventos das anteriores aparecem sem --actor.",
+    "servidor_sem_filtros": "Este servidor é anterior à paginação e aos filtros da auditoria: a lista viria sem filtro. Atualize o servidor ou rode sem --since, --until, --actor, --action, --limit e --all."
   }
 }

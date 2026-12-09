@@ -1,6 +1,6 @@
 [package]
 name = "coffrebox-cli"
-version = "0.6.0"
+version = "0.7.0"
 edition.workspace = true
 rust-version = "1.89"
 authors = ["Bruno Santos"]
@@ -19,10 +19,11 @@ path = "src/main.rs"
 [dependencies]
 aho-corasick = { workspace = true }
 anyhow = { workspace = true }
+chrono = { workspace = true }
 clap = { workspace = true }
 clap_complete = { workspace = true }
-coffrebox = { path = "../coffrebox-client", version = "0.3.0" }
-coffrebox-core = { path = "../coffrebox-core", version = "0.3.0" }
+coffrebox = { path = "../coffrebox-client", version = "0.3.1" }
+coffrebox-core = { path = "../coffrebox-core", version = "0.3.1" }
 httpdate = { workspace = true }
 keyring = { workspace = true }
 reqwest = { workspace = true }

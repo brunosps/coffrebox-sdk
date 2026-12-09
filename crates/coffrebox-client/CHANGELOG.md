@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1
+
+- `Client::credential_validity().await` returns the `CredentialValidity` the server reported at
+  the last token exchange: `expires_at` (when the application credential expires) and
+  `retires_at` (set while a `coffre app rotate` window is open: the old credential stops working
+  then), as RFC 3339 UTC strings. It is `None` before the first exchange and after the server
+  refused the credential; both fields are `None` against a server older than this release, and
+  `expires_at` is `None` for credentials created before expiry existed. The blocking client does
+  not expose it.
+- An expired credential, or a replaced one after its rotation window, is refused by the server
+  (`401 app_expired` / `app_replaced`) and surfaces as `Error::Revoked` (`COFFREBOX_REVOKED`), like a
+  revoked one. Nothing else changes; the token format is the same.
+
 ## 0.3.0
 
 - Moves to `coffrebox-core` 0.3.0 (the whole-fingerprint check for people's clients). The public

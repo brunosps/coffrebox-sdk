@@ -199,7 +199,8 @@
     "revogar_apps": "revoke applications",
     "convidar": "invite people",
     "confirmar": "confirm members",
-    "remover": "remove members"
+    "remover": "remove members",
+    "trocar_apps": "rotate application credentials"
   },
   "app": {
     "falha_registrar": "Failed to register application (HTTP {st}): {txt}",
@@ -221,7 +222,25 @@
       "desconhecido": "The SDK returned an unknown error ({codigo}).",
       "COFFREBOX_NOT_A_FILE": "The requested item is a text secret, not a file item.",
       "COFFREBOX_INVALID_FILE": "The file item is damaged: its content does not match its stored size."
-    }
+    },
+    "expires_invalido": "Invalid validity: {valor}. Use 30d, 6m, 1y or a number of days, up to 365.",
+    "grace_invalido": "Invalid rotation window: {valor}. Use 24h, 3d or a number of hours, up to 7 days.",
+    "vale_ate": "Valid until {data}.",
+    "nao_encontrada_para_trocar": "Application '{nome_ou_id}' not found among those that can be rotated (not revoked and not already being rotated).",
+    "falha_trocar": "Failed to rotate the credential (HTTP {st}): {txt}",
+    "trocada": "Credential for '{nome}' rotated ({app_id}). Save the new one now — it will not be shown again:",
+    "antiga_vale_ate": "The old credential keeps working until {data}: replace COFFREBOX_TOKEN before then.",
+    "vazou_use_revoke": "A leaked credential is not rotated: revoke it with `coffre app revoke`, which kills it right away and rotates the vault key.",
+    "estado": {
+      "substituida": "replaced",
+      "vencida": "expired",
+      "em_troca": "rotating until {ate}",
+      "sem_validade": "no expiry",
+      "ativa_vence": "active, expires in {dias} days ({data})"
+    },
+    "resposta_ilegivel": "The server saved the credential, but its answer could not be read: check the expiry with `coffre app ls`.",
+    "aviso_estado_local": "Warning: the vault's local state was not saved ({erro}). The credential is already valid on the server; the next command on the vault checks everything again.",
+    "antiga_ja_nao_vale": "The old credential had already expired and no longer works: put the new one in COFFREBOX_TOKEN."
   },
   "membro": {
     "falha_convidar": "Failed to send invitation (HTTP {st}): {txt}",
@@ -500,7 +519,8 @@
           "nome": "Name",
           "vault": "Vault name or ID",
           "help": "Show help",
-          "version": "Show version"
+          "version": "Show version",
+          "expires": "Validity: 30d, 6m, 1y or days (default 90, max 365)"
         }
       },
       "ls": {
@@ -518,6 +538,18 @@
         "args": {
           "nome": "Application name or ID",
           "vault": "Vault name or ID",
+          "help": "Show help",
+          "version": "Show version"
+        }
+      },
+      "rotate": {
+        "about": "Rotates the credential without rotating the vault key; the old one works during the window (leaked? use revoke)",
+        "long_about": "Creates a new credential with the same name and a new validity, and shows it once. The old one keeps working during the rotation window (--grace, default 24h, max 7d) and is refused afterwards. A leaked credential is not rotated: use `coffre app revoke`, which kills it right away and rotates the vault key. An expired credential can be rotated too: the new one takes its name.",
+        "args": {
+          "nome": "Application name or ID",
+          "vault": "Vault name or ID",
+          "grace": "Window in which the old one works: 24h, 3d or hours (default 24h, max 7d)",
+          "expires": "Validity of the new one: 30d, 6m, 1y or days (default 90, max 365)",
           "help": "Show help",
           "version": "Show version"
         }
@@ -604,7 +636,22 @@
         "version": "Show version"
       }
     },
-    "template": "{before-help}{about-with-newline}\nUsage: {usage}\n\n{all-args}{after-help}"
+    "template": "{before-help}{about-with-newline}\nUsage: {usage}\n\n{all-args}{after-help}",
+    "audit": {
+      "about": "Shows a vault's audit trail",
+      "long_about": "Shows who did what and when in the vault, newest first, with the IP. Only people who can grant access to the vault see it. Without --all, shows one page.",
+      "args": {
+        "vault": "Vault name or ID",
+        "since": "Since: 7d, 24h, 30min, 3m (months), a date (2026-12-01) or RFC 3339",
+        "until": "Until (exclusive): same format as --since",
+        "actor": "Person's e-mail or application name",
+        "action": "Only this action (e.g. app.rotate)",
+        "limit": "Events per page, 1 to 500 (default 100)",
+        "all": "Walks all pages",
+        "help": "Show help",
+        "version": "Show version"
+      }
+    }
   },
   "titulos": {
     "uso": "Usage:",
@@ -797,7 +844,11 @@
       "resposta": "the server answered something the CLI does not understand",
       "recusada": "the server refused the credential ({status} {code})",
       "outro_cofre": "the server sent a vault that is not the credential's",
-      "cofre": "the credential's vault did not pass the check: {erro}"
+      "cofre": "the credential's vault did not pass the check: {erro}",
+      "vencida": "The application credential expired. Rotate it with `coffre app rotate` (the new one keeps the same name) and put the new one in COFFREBOX_TOKEN.",
+      "substituida": "This credential was rotated and the rotation window closed: use the new one (`coffre app ls` shows the chain).",
+      "passo_use_a_nova": "Replace COFFREBOX_TOKEN with the new credential before the window ends.",
+      "passo_trocar": "Rotate the credential with `coffre app rotate` before it expires."
     }
   },
   "importar": {
@@ -842,5 +893,41 @@
     },
     "pasta_grande": "{caminho} has more than {itens} files or more than {maximo} KB, the maximum for one import. Nothing was written. Import one part of the folder at a time.",
     "pasta_funda": "{caminho} has too many folders (more than {entradas} entries or {niveis} levels). Nothing was written. Import one part of the folder at a time."
+  },
+  "auditoria": {
+    "falha": "Failed to read the audit trail (HTTP {st}): {txt}",
+    "data_invalida": "Invalid date: {valor}. Use 7d, 24h, 30min, 3m (months), a date (2026-12-01) or RFC 3339.",
+    "limite_invalido": "--limit goes from 1 to 500.",
+    "quem_desconhecido": "Nobody with the e-mail or name '{quem}' in this vault.",
+    "mais": "There are more events: use --all to see them all.",
+    "vazia": "No events.",
+    "aplicacao": "application {nome}",
+    "aplicacao_sem_nome": "unnamed application",
+    "alguem": "someone",
+    "acao": {
+      "app_auth_refused": "Application refused",
+      "app_auth_token": "Application requested access to the vault",
+      "app_create": "Created a system access",
+      "app_revoke": "Revoked a system access (key rotated)",
+      "app_rotate": "Rotated a system access credential",
+      "member_confirm": "Gave a person access",
+      "member_invite": "Invited a person",
+      "member_invite_accept": "Accepted the invite",
+      "member_remove": "Removed a person (key rotated)",
+      "vault_create": "Created the vault",
+      "vault_delete": "Deleted the vault",
+      "vault_item_history_read": "Opened an item's history",
+      "vault_mutation": "Changed the vault",
+      "vault_snapshot_read": "Opened the vault",
+      "vault_snapshot_unchanged": "Checked the vault (unchanged)"
+    },
+    "motivo": {
+      "expired": "expired",
+      "replaced": "replaced",
+      "revoked": "revoked"
+    },
+    "nao_avanca": "The server returned a page that does not advance; reading stopped so it would not loop forever. Try again without --all.",
+    "so_a_credencial_atual": "'{nome}' had its credential rotated: the filter shows only the current one. Events of the previous ones show without --actor.",
+    "servidor_sem_filtros": "This server predates audit paging and filters: the list would come unfiltered. Update the server or run without --since, --until, --actor, --action, --limit and --all."
   }
 }

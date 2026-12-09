@@ -1,5 +1,43 @@
 # Histórico de mudanças
 
+## 0.7.0
+
+### Validade e troca da credencial de aplicação
+
+A credencial de aplicação (`COFFREBOX_TOKEN`) passa a valer por um prazo guardado no servidor. O formato do token não
+muda, e os SDKs 0.1.0 continuam lendo.
+
+- `coffre app create --expires 30d|6m|1y|N` escolhe a validade: 90 dias por padrão, até 1 ano, sem "nunca". A saída diz
+  até quando vale, e o `--json` traz `expires_at`.
+- `coffre app rotate NOME --vault COFRE` cria uma credencial nova com o mesmo nome e validade nova, mostrada uma vez. A
+  antiga continua valendo durante a janela de troca (`--grace`, 24 horas por padrão, até 7 dias) e depois é recusada.
+  A troca não gira a chave do cofre: credencial vazada continua sendo `app revoke`. Uma credencial vencida também se
+  troca: a nova pega o nome.
+- `coffre app ls` mostra o estado de cada credencial: ativa e em quantos dias vence, em troca até quando, sem validade,
+  vencida, substituída ou revogada. A anterior de uma troca aparece com o nome da cadeia. No `--json`, `name` e
+  `status` continuam como na 0.6.0 (`name` único, a anterior de uma troca com um sufixo; `status` `active` ou
+  `revoked`), e entram `chain_name` (o nome da cadeia), `state` (o estado), `expires_at`, `retires_at`,
+  `replaced_by` e `replaces_app_id`.
+- `coffre doctor` com `COFFREBOX_TOKEN` diz até quando a credencial vale, avisa a menos de 14 dias de vencer e durante
+  uma troca, e explica a vencida e a substituída.
+- A rotação da chave do cofre (`app revoke`, `member rm`) não sela mais a chave nova para credenciais vencidas ou
+  substituídas.
+
+As credenciais criadas antes desta versão ficam sem validade e não vencem sozinhas; `app rotate` dá um prazo a elas.
+
+### `coffre audit`
+
+`coffre audit COFRE` mostra a trilha de auditoria do cofre, da mais nova para a mais antiga: quando, quem (o e-mail da
+pessoa ou o nome do acesso de sistema), o quê e o IP. Só quem pode dar acesso ao cofre vê.
+
+- `--since` e `--until` aceitam `7d`, `24h`, `30min`, `3m` (meses), uma data (`2026-12-01`) ou RFC 3339.
+- `--actor` (e-mail ou nome de acesso), `--action` (ex.: `app.rotate`), `--limit` (1 a 500) e `--all`, que percorre
+  todas as páginas.
+- O `--json` traz `events` (com `at`, `actor`, `action`, `ip` e `metadata`) e `next_cursor`.
+
+Precisa de um servidor com esta versão. Num servidor anterior, `app rotate` não existe, e o `audit` com filtros ou
+`--all` sai com erro em vez de mostrar a lista sem filtro.
+
 ## 0.6.0
 
 ### Cofre compartilhado num aparelho novo

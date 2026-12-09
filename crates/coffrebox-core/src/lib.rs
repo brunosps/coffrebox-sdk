@@ -9,6 +9,8 @@
 //! - Encryption of items and vault names with `XChaCha20-Poly1305` and full AADs
 //! - Manifest in Canonical JSON (RFC 8785) and `MemberRoster`, both signed with Ed25519 (`verify_strict`)
 //! - `cfb1_app_` application credential with CRC32 and Ed25519 challenge-response
+//! - Extension PIN envelope (`cfb1.pin.`): `Argon2id` 64 MiB + `XChaCha20-Poly1305`, kept only in the
+//!   browser's memory
 
 pub mod app_token;
 pub mod encoding;
@@ -19,6 +21,7 @@ pub mod keys;
 pub mod manifest;
 pub mod password_change;
 pub mod password_policy;
+pub mod pin;
 pub mod snapshot;
 pub mod trust;
 pub mod vault;

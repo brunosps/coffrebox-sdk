@@ -46,13 +46,21 @@ fn app_grant_builds_a_token_anchored_on_the_verified_owner_key() {
     let vault_id = random_uuid_v4().unwrap();
     let snap = shared_snapshot(&owner, &editor, &vk, vault_id);
 
-    let out = prepare_app_grant(&owner.session_json(), &snap, "", "  Loja — produção ").unwrap();
+    let out = prepare_app_grant(
+        &owner.session_json(),
+        &snap,
+        "",
+        "  Loja — produção ",
+        Some(30),
+    )
+    .unwrap();
     let body: serde_json::Value = serde_json::from_str(&out).unwrap();
     let app_id: Uuid = serde_json::from_value(body["app_id"].clone()).unwrap();
     let req = &body["request"];
     assert_eq!(req["name"], "Loja — produção");
     assert_eq!(req["app_id"], body["app_id"]);
     assert_eq!(req["key_version"], 1);
+    assert_eq!(req["expires_in_days"], 30);
 
     // The token carries the owner key verified locally and opens the VK sealed for the app.
     let creds = AppCredentials::parse_token(body["token"].as_str().unwrap()).unwrap();
@@ -112,7 +120,7 @@ fn app_grant_is_refused_for_anyone_but_the_owner() {
     .json();
 
     let state = verified_state(&editor, &snap, &owner);
-    let err = prepare_app_grant(&editor.session_json(), &snap, &state, "Worker").unwrap_err();
+    let err = prepare_app_grant(&editor.session_json(), &snap, &state, "Worker", None).unwrap_err();
     assert!(
         err.message().starts_with("[FORBIDDEN]"),
         "{}",
@@ -127,9 +135,23 @@ fn app_grant_rejects_empty_or_huge_names() {
     let vk = VaultKey::generate().unwrap();
     let snap = shared_snapshot(&owner, &editor, &vk, random_uuid_v4().unwrap());
     for name in ["", "   ", &"x".repeat(129)] {
-        let err = prepare_app_grant(&owner.session_json(), &snap, "", name).unwrap_err();
+        let err = prepare_app_grant(&owner.session_json(), &snap, "", name, None).unwrap_err();
         assert!(err.message().starts_with("[FORMAT]"), "{}", err.message());
     }
+    // Validade fora de 1 a 365 dias: recusada aqui; sem ela, o pedido vai sem o campo (o servidor
+    // aplica os 90 dias).
+    for dias in [0, 366] {
+        let err =
+            prepare_app_grant(&owner.session_json(), &snap, "", "Worker", Some(dias)).unwrap_err();
+        assert!(
+            err.message().starts_with("[FORMAT]"),
+            "{dias}: {}",
+            err.message()
+        );
+    }
+    let out = prepare_app_grant(&owner.session_json(), &snap, "", "Worker", None).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert!(body["request"].get("expires_in_days").is_none());
 }
 
 #[test]

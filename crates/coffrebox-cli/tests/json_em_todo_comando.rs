@@ -187,6 +187,19 @@ fn caso_de(folha: &str, vault: &str, porta_fechada: &str) -> Option<Caso> {
             Esperado::Documento(|d| assert_eq!(d["apps"], json!([]))),
         ),
         "app revoke" => caso(&["app", "revoke", "ci", "--vault", vault], sem_sessao),
+        // A lista de aplicações está vazia: não há o que trocar.
+        "app rotate" => caso(
+            &["app", "rotate", "ci", "--vault", vault],
+            Esperado::Erro("not_found"),
+        ),
+        "audit" => caso(
+            &["audit", vault, "--since", "7d"],
+            Esperado::Documento(|d| {
+                assert_eq!(d["events"][0]["action"], "vault.create");
+                assert_eq!(d["events"][0]["actor"]["kind"], "user");
+                assert_eq!(d["next_cursor"], Value::Null);
+            }),
+        ),
         "member invite" => caso(&["member", "invite", vault, "p@ficticio.local"], sem_sessao),
         "member confirm" => caso(
             &["member", "confirm", vault, "p@ficticio.local"],
@@ -287,6 +300,26 @@ async fn todo_comando_aceita_json() {
             &format!("/api/v1/vaults/{vault}/mutations"),
             200,
             json!({}),
+        );
+        srv.route(
+            "GET",
+            &format!("/api/v1/vaults/{vault}/members"),
+            200,
+            json!({ "members": [] }),
+        );
+        srv.route(
+            "GET",
+            &format!("/api/v1/vaults/{vault}/audit"),
+            200,
+            json!({ "events": [{
+                "id": "018f3a00-0000-7000-8000-000000000001",
+                "actor_kind": "user",
+                "actor_id": "018f3a00-0000-7000-8000-000000000002",
+                "action": "vault.create",
+                "ip_addr": "203.0.113.7",
+                "metadata": {},
+                "created_at": "2026-12-08T12:00:00Z",
+            }], "next_cursor": null }),
         );
         srv.route("POST", "/api/v1/vaults", 201, json!({}));
         srv.route("DELETE", &format!("/api/v1/vaults/{vault}"), 200, json!({}));

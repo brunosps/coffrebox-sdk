@@ -1,6 +1,6 @@
 use core::fmt;
 
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -111,6 +111,23 @@ impl Kek {
     }
 }
 
+/// `Argon2id v0x13` over `pwd`, with the working memory zeroed when it is dropped.
+///
+/// `Argon2::hash_password_into` frees its blocks without zeroing them, and the last block of a lane
+/// is enough to finish the hash without the password. In the browser that memory stays readable
+/// in the WebAssembly heap, so it is wiped here for every derivation (master password and PIN).
+pub(crate) fn argon2id_zeroized(
+    params: Params,
+    pwd: &[u8],
+    salt: &[u8],
+    out: &mut [u8],
+) -> Result<()> {
+    let mut blocks = Zeroizing::new(vec![Block::new(); params.block_count()]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into_with_memory(pwd, salt, out, blocks.as_mut_slice())
+        .map_err(|_| CoreError::WeakKdfParams)
+}
+
 /// Derives `auth_key` and `kek` from the master password (NFKC), the `user_id` and the account's
 /// Argon2id parameters only (v2 derivation: the person no longer holds a Secret Key).
 ///
@@ -129,12 +146,8 @@ pub fn derive_account_keys(
     let pw_nfkc = Zeroizing::new(master_password.nfkc().collect::<String>());
     let argon_params = Params::new(params.m_kib, params.t_cost, params.p_cost, Some(32))
         .map_err(|_| CoreError::WeakKdfParams)?;
-    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params);
-
     let mut ikm = Zeroizing::new([0u8; 32]);
-    argon
-        .hash_password_into(pw_nfkc.as_bytes(), &salt_bytes, &mut ikm[..])
-        .map_err(|_| CoreError::WeakKdfParams)?;
+    argon2id_zeroized(argon_params, pw_nfkc.as_bytes(), &salt_bytes, &mut ikm[..])?;
 
     let root_hkdf = Hkdf::<Sha256>::new(Some(user_id.as_bytes()), &ikm[..]);
     let mut root = Zeroizing::new([0u8; 32]);
@@ -156,4 +169,33 @@ pub fn derive_account_keys(
 
     let auth_wire = format!("{AUTH_KEY_PREFIX}{}", b64url_encode(&auth_raw[..]));
     Ok((AuthKey(auth_wire), kek))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixed vector of the v2 derivation, computed apart with libsodium (PyNaCl 1.5.0,
+    /// `pwhash.argon2id.kdf`) and Python's `hmac`/`hashlib` for HKDF. It pins the output that every
+    /// existing account depends on, whatever changes in how the working memory is handled.
+    #[test]
+    fn known_answer_v2_derivation() {
+        let params = KdfParams {
+            salt: "AAECAwQFBgcICQoLDA0ODw".into(),
+            m_kib: DEFAULT_ARGON2_M_KIB,
+            t_cost: DEFAULT_ARGON2_T_COST,
+            p_cost: DEFAULT_ARGON2_P_COST,
+        };
+        let user_id = Uuid::from_u128(0x018f_3a00_0000_7000_8000_0000_0000_0001);
+        // The ligature "ﬁ" turns into "fi" under NFKC, before Argon2id.
+        let (auth, kek) = derive_account_keys("senha-mestra-fictícia-ﬁ", user_id, &params).unwrap();
+        assert_eq!(
+            auth.as_str(),
+            "cfb1.auth.XJxqHiZYNi-qsRqRU_Jhu4OPdQxLag1rkfhe8hneQrI"
+        );
+        assert_eq!(
+            hex::encode(kek.as_bytes()),
+            "8f693d1ecefc223dd4024da9c41cf8afc44620c2a0c43422e80c886ef6653eae"
+        );
+    }
 }

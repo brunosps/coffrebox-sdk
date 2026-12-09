@@ -116,7 +116,7 @@ pub async fn cmd_doctor(http: &reqwest::Client) -> Result<()> {
     ];
     drop(sessao);
     if let Some(r) = &credencial {
-        linhas.push(linha_credencial(r));
+        linhas.push(linha_credencial(r, chrono::Utc::now()));
     }
     emitir(&linhas);
     let primeira = linhas.iter().find_map(|l| match l.estado {
@@ -496,7 +496,7 @@ fn linha_arquivos(guarda: Guarda, chaveiro_desligado: bool, expostos: &[String])
 async fn linha_projeto(
     http: &reqwest::Client,
     sessao: &Result<StoredCliSession>,
-    credencial: Option<&Result<(Uuid, BTreeSet<String>)>>,
+    credencial: Option<&Result<Credencial>>,
 ) -> Linha {
     const NOME: &str = "project";
     let pasta = match std::env::current_dir() {
@@ -513,7 +513,7 @@ async fn linha_projeto(
     let referencias: Vec<&projeto::Referencia> =
         projeto.env.values().chain(projeto.files.values()).collect();
     let faltando = match (credencial, sessao) {
-        (Some(Ok((_, nomes))), _) => {
+        (Some(Ok((_, nomes, _))), _) => {
             let faltando: BTreeSet<&str> = referencias
                 .iter()
                 .filter(|r| !nomes.contains(&r.item))
@@ -575,10 +575,10 @@ async fn itens_que_faltam(
 
 /// A credencial autentica e abre o cofre dela; devolve o cofre e os nomes dos itens. Feito aqui, sem
 /// o SDK, porque o SDK grava o cache em disco e o `doctor` não grava nada.
-async fn conferir_credencial(
-    http: &reqwest::Client,
-    token: &str,
-) -> Result<(Uuid, BTreeSet<String>)> {
+/// O cofre da credencial, os nomes dos itens e a validade que o servidor informou no token.
+type Credencial = (Uuid, BTreeSet<String>, crate::credencial::Estado);
+
+async fn conferir_credencial(http: &reqwest::Client, token: &str) -> Result<Credencial> {
     let url = std::env::var("COFFREBOX_URL")
         .ok()
         .filter(|v| !v.trim().is_empty())
@@ -611,6 +611,10 @@ async fn conferir_credencial(
         .send()
         .await?;
     let acesso: Value = recusa_da_credencial(acesso).await?.json().await?;
+    let validade = crate::credencial::Estado::da_validade(
+        crate::credencial::data(&acesso["app_expires_at"]),
+        crate::credencial::data(&acesso["app_retires_at"]),
+    );
     let token_de_acesso = Zeroizing::new(
         acesso["access_token"]
             .as_str()
@@ -646,6 +650,7 @@ async fn conferir_credencial(
             .iter()
             .map(|i| i.payload.nome.clone())
             .collect(),
+        validade,
     ))
 }
 
@@ -657,20 +662,47 @@ async fn recusa_da_credencial(resp: reqwest::Response) -> Result<reqwest::Respon
     let status = resp.status();
     let corpo: Value = resp.json().await.unwrap_or_default();
     let code = corpo["error"]["code"].as_str().unwrap_or_default();
-    Err(falha(
-        Codigo::da_api(status.as_u16(), code, true),
-        tr!("doctor.credencial.recusada", status = status, code = code),
-    ))
+    // Vencida ou trocada: a explicação certa e o que fazer (RF-13.4, RF-14.2).
+    let causa = match code {
+        "app_expired" => t("doctor.credencial.vencida").to_string(),
+        "app_replaced" => t("doctor.credencial.substituida").to_string(),
+        _ => tr!("doctor.credencial.recusada", status = status, code = code),
+    };
+    Err(falha(Codigo::da_api(status.as_u16(), code, true), causa))
 }
 
-fn linha_credencial(resultado: &Result<(Uuid, BTreeSet<String>)>) -> Linha {
+/// RF-13.3, RF-14.4: a credencial abre o cofre e diz a validade; avisa a menos de 14 dias de
+/// vencer e durante a janela de uma troca.
+fn linha_credencial(resultado: &Result<Credencial>, agora: chrono::DateTime<chrono::Utc>) -> Linha {
+    use crate::credencial::{AVISO_EM_DIAS, Estado};
     const NOME: &str = "app_credential";
-    match resultado {
-        Ok((cofre, nomes)) => Linha::ok(
+    let (cofre, nomes, estado) = match resultado {
+        Ok(r) => r,
+        Err(e) => return Linha::do_erro(NOME, e),
+    };
+    let texto = format!(
+        "{} {}",
+        tr!("doctor.credencial.ok", cofre = cofre, n = nomes.len()),
+        estado.texto(agora)
+    );
+    match estado {
+        Estado::EmTroca { .. } => Linha::aviso(
             NOME,
-            tr!("doctor.credencial.ok", cofre = cofre, n = nomes.len()),
+            texto,
+            Some(t("doctor.credencial.passo_use_a_nova").to_string()),
         ),
-        Err(e) => Linha::do_erro(NOME, e),
+        Estado::Ativa { .. }
+            if estado
+                .dias_ate_vencer(agora)
+                .is_some_and(|d| d < AVISO_EM_DIAS) =>
+        {
+            Linha::aviso(
+                NOME,
+                texto,
+                Some(t("doctor.credencial.passo_trocar").to_string()),
+            )
+        }
+        _ => Linha::ok(NOME, texto),
     }
 }
 
@@ -680,6 +712,42 @@ mod tests {
 
     fn pt() {
         crate::i18n::definir(crate::i18n::Idioma::PtBr);
+    }
+
+    fn em(texto: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(texto)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn credencial_avisa_perto_de_vencer_e_em_troca() {
+        use super::Estado as Estado_;
+        use crate::credencial::Estado;
+        pt();
+        let agora = em("2026-12-08T12:00:00Z");
+        let com = |estado: Estado| {
+            linha_credencial(&Ok((Uuid::from_u128(1), BTreeSet::new(), estado)), agora)
+        };
+        let perto = com(Estado::Ativa {
+            vence: em("2026-12-18T12:00:00Z"),
+        });
+        assert_eq!(perto.estado, Estado_::Aviso);
+        assert!(perto.texto.contains("10 dias"), "{}", perto.texto);
+        assert_eq!(
+            com(Estado::Ativa {
+                vence: em("2027-02-08T12:00:00Z")
+            })
+            .estado,
+            Estado_::Ok
+        );
+        let troca = com(Estado::EmTroca {
+            ate: em("2026-12-09T12:00:00Z"),
+        });
+        assert_eq!(troca.estado, Estado_::Aviso);
+        let sem = com(Estado::SemValidade);
+        assert_eq!(sem.estado, Estado_::Ok);
+        assert!(sem.texto.contains("sem validade"), "{}", sem.texto);
     }
 
     #[test]
