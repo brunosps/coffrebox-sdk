@@ -276,7 +276,8 @@
     "proteger": "Could not protect the CLI process before running the program ({erro}); nothing was run.",
     "preparar": "Could not prepare the files folder at {caminho}: {erro}",
     "arquivos_fora": "File items are left out of the environment: {nomes}. To pass one of them, use --file NAME=item or the [files] section of .coffrebox.toml.",
-    "arquivo_no_env": "File items do not go into environment variables: {nomes}. Move them to the [files] section of .coffrebox.toml or use --file. The program was not run."
+    "arquivo_no_env": "File items do not go into environment variables: {nomes}. Move them to the [files] section of .coffrebox.toml or use --file. The program was not run.",
+    "cofre_da_credencial": "The application credential in COFFREBOX_TOKEN belongs to another vault, not '{vault}'. With a credential, only its own vault is read: drop --vault or use the credential for vault '{vault}'. Nothing was delivered."
   },
   "ajuda": {
     "about": "Coffrebox — The server stores it. Only you can open it.",
@@ -597,9 +598,9 @@
     },
     "run": {
       "about": "Run a child process with secrets in its environment",
-      "long_about": "Run a program with secrets in its environment.\n\nWhere the items come from:\n  --vault NAME      every item in the vault (.coffrebox.toml is ignored);\n  without --vault   the items mapped in .coffrebox.toml in this folder or one above, up to the repository root;\n  COFFREBOX_TOKEN   the credential's vault: the .coffrebox.toml map applies by item name (the vault part is ignored); without the file, every item.\n\nThe program does not get COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE or COFFREBOX_NO_KEYRING, unless a mapped item has that name. Without --file and --mask, the program replaces the CLI in the same process; with them, the CLI stays to delete the files and forwards signals.\n\nFile items (coffre set --file) only reach the program as files, through --file or the [files] section; with every item, they are left out of the environment.",
+      "long_about": "Run a program with secrets in its environment.\n\nWhere the items come from:\n  --vault NAME      every item in the vault (.coffrebox.toml is ignored);\n  without --vault   the items mapped in .coffrebox.toml in this folder or one above, up to the repository root;\n  COFFREBOX_TOKEN   the credential's vault: the .coffrebox.toml map applies by item name (the vault part is ignored); without the file, every item. A --vault that is not the credential's vault stops with code 3 before running anything.\n\nThe program does not get COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE or COFFREBOX_NO_KEYRING, unless a mapped item has that name. Without --file and --mask, the program replaces the CLI in the same process; with them, the CLI stays to delete the files and forwards signals.\n\nFile items (coffre set --file) only reach the program as files, through --file or the [files] section; with every item, they are left out of the environment.",
       "args": {
-        "vault": "Vault name or ID",
+        "vault": "Vault name or ID (with COFFREBOX_TOKEN, only the credential's vault; in CI, prefer the ID)",
         "file": "Write the item to a file under $XDG_RUNTIME_DIR (0600, deleted at the end) and put its path in variable NAME; repeatable",
         "mask": "Replace with *** every delivered value that shows up in the program's output (a guard against accidents, not a barrier)",
         "comando": "Program and arguments to receive the secrets",
@@ -620,7 +621,7 @@
       "about": "Print secrets in plaintext (dotenv or JSON); outside a terminal require --reveal",
       "long_about": "Print secrets in plaintext (dotenv or JSON); outside a terminal require --reveal",
       "args": {
-        "vault": "Vault name or ID",
+        "vault": "Vault name or ID (with COFFREBOX_TOKEN, only the credential's vault; in CI, prefer the ID)",
         "formato": "Output format",
         "reveal": "Allow plaintext output to another program or file",
         "help": "Show help",

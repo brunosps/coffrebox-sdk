@@ -1,5 +1,25 @@
 # Histórico de mudanças
 
+## 0.9.0
+
+### `--vault` com credencial de aplicação
+
+Com `COFFREBOX_TOKEN`, `coffre run --vault COFRE` e `coffre env --vault COFRE` passam a conferir se `COFRE` (nome
+ou ID) é o cofre da credencial. Se não for, a CLI para com o código **3** (`invalid_config`) antes de rodar o
+programa ou de imprimir qualquer valor, sem entregar nada. Até a 0.8.0, o `--vault` era ignorado com credencial, e a
+CLI entregava os itens do cofre da credencial: um CI que pedia o cofre de produção com a credencial de
+desenvolvimento recebia os valores de desenvolvimento, sem aviso.
+- O nome do cofre da credencial vem decifrado do próprio cofre (SDK Rust 0.4.0, `Client::vault`); o servidor
+  continua sem ver o nome, e a API não muda.
+- O `.coffrebox.toml` e o `--file` não mudam: com credencial, a referência `cofre/item` vale pelo nome do item no
+  cofre da credencial, para o mesmo arquivo servir à sessão num cofre e ao CI em outro.
+- A mensagem não mostra o nome do cofre da credencial, para o log do CI não ganhar um dado do cofre.
+
+### Dependências
+
+- `p521` 0.14.1 (RUSTSEC-2026-0662), que entra pelo `hpke`. O aviso é sobre assinatura ECDSA, que a CLI não usa;
+  o binário só sai com a versão corrigida.
+
 ## 0.8.0
 
 ### `coffre export`

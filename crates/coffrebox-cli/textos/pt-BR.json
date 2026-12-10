@@ -276,7 +276,8 @@
     "proteger": "Não consegui proteger o processo da CLI antes de rodar o programa ({erro}); nada foi executado.",
     "preparar": "Falha ao preparar a pasta dos arquivos em {caminho}: {erro}",
     "arquivos_fora": "Itens de arquivo ficam fora do ambiente: {nomes}. Para entregar um deles, use --file NOME=item ou a seção [files] do .coffrebox.toml.",
-    "arquivo_no_env": "Itens de arquivo não vão para variáveis de ambiente: {nomes}. Passe-os para a seção [files] do .coffrebox.toml ou use --file. O programa não foi executado."
+    "arquivo_no_env": "Itens de arquivo não vão para variáveis de ambiente: {nomes}. Passe-os para a seção [files] do .coffrebox.toml ou use --file. O programa não foi executado.",
+    "cofre_da_credencial": "A credencial de aplicação em COFFREBOX_TOKEN é de outro cofre, não de '{vault}'. Com credencial, o cofre é o dela: tire o --vault ou use a credencial do cofre '{vault}'. Nada foi entregue."
   },
   "ajuda": {
     "about": "Coffrebox — O servidor guarda. Só você abre.",
@@ -597,9 +598,9 @@
     },
     "run": {
       "about": "Executa um processo filho com os segredos no ambiente",
-      "long_about": "Executa um programa com os segredos no ambiente.\n\nDe onde vêm os itens:\n  --vault NOME      todos os itens do cofre (o .coffrebox.toml é ignorado);\n  sem --vault       os itens mapeados no .coffrebox.toml desta pasta ou de uma acima, até a raiz do repositório;\n  COFFREBOX_TOKEN   o cofre da credencial: o mapa do .coffrebox.toml vale pelos nomes dos itens (a parte do cofre não conta); sem o arquivo, todos os itens.\n\nO programa não recebe COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE nem COFFREBOX_NO_KEYRING, salvo item mapeado com esse nome. Sem --file e sem --mask, o programa toma o lugar da CLI no mesmo processo; com eles, a CLI fica para apagar os arquivos e repassa os sinais.\n\nItens de arquivo (coffre set --file) só chegam ao programa como arquivo, por --file ou pela seção [files]; com todos os itens, ficam fora do ambiente.",
+      "long_about": "Executa um programa com os segredos no ambiente.\n\nDe onde vêm os itens:\n  --vault NOME      todos os itens do cofre (o .coffrebox.toml é ignorado);\n  sem --vault       os itens mapeados no .coffrebox.toml desta pasta ou de uma acima, até a raiz do repositório;\n  COFFREBOX_TOKEN   o cofre da credencial: o mapa do .coffrebox.toml vale pelos nomes dos itens (a parte do cofre não conta); sem o arquivo, todos os itens. Um --vault que não seja o cofre da credencial para com o código 3, antes de rodar qualquer coisa.\n\nO programa não recebe COFFREBOX_TOKEN, COFFREBOX_SESSION_FILE, COFFREBOX_TRUST_FILE nem COFFREBOX_NO_KEYRING, salvo item mapeado com esse nome. Sem --file e sem --mask, o programa toma o lugar da CLI no mesmo processo; com eles, a CLI fica para apagar os arquivos e repassa os sinais.\n\nItens de arquivo (coffre set --file) só chegam ao programa como arquivo, por --file ou pela seção [files]; com todos os itens, ficam fora do ambiente.",
       "args": {
-        "vault": "Nome ou ID do cofre",
+        "vault": "Nome ou ID do cofre (com COFFREBOX_TOKEN, só o cofre da credencial; no CI, prefira o ID)",
         "file": "Grava o item num arquivo em $XDG_RUNTIME_DIR (0600, apagado no fim) e põe o caminho na variável NAME; repetível",
         "mask": "Troca por *** cada valor entregue que aparecer na saída do programa (ajuda contra acidente, não barreira)",
         "comando": "Programa e argumentos que recebem os segredos",
@@ -620,7 +621,7 @@
       "about": "Imprime segredos em claro (dotenv ou JSON); fora do terminal exige --reveal",
       "long_about": "Imprime segredos em claro (dotenv ou JSON); fora do terminal exige --reveal",
       "args": {
-        "vault": "Nome ou ID do cofre",
+        "vault": "Nome ou ID do cofre (com COFFREBOX_TOKEN, só o cofre da credencial; no CI, prefira o ID)",
         "formato": "Formato de saída",
         "reveal": "Permite saída em claro para outro programa ou arquivo",
         "help": "Mostra a ajuda",

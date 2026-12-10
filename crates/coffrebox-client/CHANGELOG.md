@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- `Client::vault().await` (and `blocking::Client::vault()`) returns the `VaultInfo` of the vault
+  this credential opens: `id` (lowercase hyphenated UUID) and `name`, decrypted from the vault
+  itself, so the server never sees it. It refreshes like `get`, and works from the encrypted disk
+  cache when the server is down. `coffre` 0.9.0 uses it to refuse `--vault` with another vault's
+  name or ID when `COFFREBOX_TOKEN` is set. Nothing else changes.
+
 ## 0.3.1
 
 - `Client::credential_validity().await` returns the `CredentialValidity` the server reported at

@@ -169,6 +169,11 @@ impl Client {
         run(&self.rt, self.inner.file(name))
     }
 
+    /// See [`crate::Client::vault`].
+    pub fn vault(&self) -> Result<crate::VaultInfo, Error> {
+        run(&self.rt, self.inner.vault())
+    }
+
     pub fn refresh(&self) -> Result<(), Error> {
         run(&self.rt, self.inner.refresh())
     }

@@ -180,10 +180,11 @@ type Busca = (ItensDoCofre, BTreeMap<Referencia, Conteudo>, Vec<String>);
 /// Com credencial, o SDK abre o cofre dela; as referências valem pelo nome do item. Os bytes de um
 /// item de arquivo só são buscados quando ele vai para um arquivo (`com_bytes`).
 async fn pela_credencial(
+    vault: Option<&str>,
     pedidas: Vec<&Referencia>,
     com_bytes: &BTreeMap<String, Referencia>,
 ) -> Result<Busca> {
-    let (client, todos) = crate::itens_pela_credencial().await?;
+    let (client, todos) = crate::itens_pela_credencial(vault).await?;
     let mut valores = BTreeMap::new();
     let mut faltando = Vec::new();
     for r in pedidas {
@@ -242,7 +243,7 @@ async fn buscar(
     };
     let pedidas: Vec<&Referencia> = env_pedido.values().chain(mapa.arquivos.values()).collect();
     let (todos, valores, mut faltando) = if token {
-        pela_credencial(pedidas, &mapa.arquivos).await?
+        pela_credencial(vault, pedidas, &mapa.arquivos).await?
     } else {
         pela_sessao(http, vault, mapa.todos, pedidas).await?
     };

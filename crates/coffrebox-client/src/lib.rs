@@ -28,7 +28,7 @@ mod error;
 pub mod blocking;
 
 pub use cache::DiskSnapshotEnvelope;
-pub use client::{Client, CredentialValidity};
+pub use client::{Client, CredentialValidity, VaultInfo};
 pub use config::{
     ClientConfig, DEFAULT_MAX_STALE, DEFAULT_TTL, DEFAULT_WATCH_INTERVAL, MIN_WATCH_INTERVAL,
     OfflineMode, Watch, default_cache_dir,

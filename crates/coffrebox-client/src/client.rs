@@ -55,8 +55,39 @@ pub struct CredentialValidity {
     pub retires_at: Option<String>,
 }
 
+/// The vault this application credential opens. Each credential opens exactly one vault.
+///
+/// `Debug` shows the ID and hides the name, as `coffrebox-core` does for vault metadata: read
+/// `name` when you mean to print it.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VaultInfo {
+    /// Vault ID, as a lowercase hyphenated UUID.
+    pub id: String,
+    /// Vault name, decrypted from the vault itself: the server never sees it.
+    pub name: String,
+}
+
+impl std::fmt::Debug for VaultInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultInfo")
+            .field("id", &self.id)
+            .field("name", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// The vault kept in memory: the name stays in a `SecretString`, wiped on drop, like the core's
+/// `VaultMeta`.
+struct LoadedVault {
+    id: String,
+    name: SecretString,
+}
+
 struct MemoryState {
     highest_revision: Option<u64>,
+    /// The vault of the last snapshot applied (from the server or the disk cache).
+    vault: Option<LoadedVault>,
     key_version: Option<u32>,
     secrets: BTreeMap<String, SecretString>,
     /// Mark and kind of each file item; its value in `secrets` is the standard base64 of the
@@ -191,6 +222,7 @@ impl Client {
                 session: Mutex::new(None),
                 state: RwLock::new(MemoryState {
                     highest_revision: boot_highest_rev,
+                    vault: None,
                     key_version: None,
                     secrets: BTreeMap::new(),
                     files: BTreeMap::new(),
@@ -317,6 +349,24 @@ impl Client {
             .unwrap_or(false)
     }
 
+    /// The vault this credential opens: its ID and its name, decrypted from the vault. Refreshes
+    /// like [`Client::get`], so it works from the disk cache too when the server is down.
+    pub async fn vault(&self) -> Result<VaultInfo, Error> {
+        self.ensure_fresh().await?;
+        let guard = self.inner.state.read().await;
+        match &guard.vault {
+            Some(vault) => Ok(VaultInfo {
+                id: vault.id.clone(),
+                name: vault.name.expose_secret().to_string(),
+            }),
+            // Only when `close` ran between the refresh and this read.
+            None if self.inner.closed.load(Ordering::SeqCst) => {
+                Err(Error::config("this Coffrebox client is closed"))
+            }
+            None => Err(Error::config("the vault has not been loaded yet")),
+        }
+    }
+
     /// Validity of this application credential (expiry and, during a rotation, when it retires), from
     /// the last token exchange with the server. `None` until the client has talked to the server
     /// (for example, when it started from the disk cache while offline), after [`Client::close`] and
@@ -344,6 +394,7 @@ impl Client {
                 let mut st = self.inner.state.write().await;
                 st.secrets.clear();
                 st.files.clear();
+                st.vault = None;
                 st.cached_snapshot = None;
                 *self.inner.session.lock().await = None;
                 Err(Error::Revoked)
@@ -361,6 +412,7 @@ impl Client {
             let mut st = self.inner.state.write().await;
             st.secrets.clear();
             st.files.clear();
+            st.vault = None;
         }
         *self.inner.session.lock().await = None;
     }
@@ -585,6 +637,10 @@ impl Client {
     }
 
     async fn apply_decrypted(&self, raw_snap: EncryptedSnapshot, dec: DecryptedSnapshot) {
+        let vault = LoadedVault {
+            id: dec.vault_id.to_string(),
+            name: SecretString::from(dec.meta.nome.clone()),
+        };
         let (next_map, next_files) = secrets_and_files(dec.items);
 
         let changed: Vec<String> = {
@@ -609,6 +665,7 @@ impl Client {
                 }
             }
             st.highest_revision = Some(dec.revision);
+            st.vault = Some(vault);
             st.key_version = Some(dec.key_version);
             st.secrets = next_map;
             st.files = next_files;

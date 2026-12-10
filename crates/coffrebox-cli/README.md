@@ -42,7 +42,8 @@ coffre run -- node server.js
 
 `.coffrebox.toml` only holds names (`DATABASE_URL = "vault/item"`), never values, so it can be
 committed. With `COFFREBOX_TOKEN` set, the CLI reads that access's vault and the token is **not** passed to
-the program, which only receives the secrets. On Linux and macOS the program replaces the CLI in
+the program, which only receives the secrets. A `--vault` that is not the credential's vault stops
+with exit code 3 before anything runs. On Linux and macOS the program replaces the CLI in
 the same process, so it gets signals directly and its exit code is the CLI's exit code.
 
 Full guide: <https://coffrebox.net/docs/en/cli>.
