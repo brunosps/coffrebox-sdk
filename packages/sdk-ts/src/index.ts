@@ -18,6 +18,8 @@ export {
   ConfigError,
   NotFoundError,
   OfflineError,
+  PlanInactiveError,
+  PlanLimitError,
   RevokedError,
   StaleCacheError,
   TamperedError,

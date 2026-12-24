@@ -1,5 +1,32 @@
 # Histórico de mudanças
 
+## 0.10.0
+
+### Limite do plano e só leitura
+
+Duas situações novas, para as recusas por causa do plano de quem é dono do cofre:
+- **11** (`plan_limit`): o plano não tem mais vaga para outra pessoa ou outra aplicação;
+- **12** (`read_only`): cofre só leitura, porque o plano não está ativo. A sessão ainda lê e exporta.
+
+A causa é a mensagem do servidor, sem o JSON da resposta. Até a 0.9.0, as duas saíam com 6 (`forbidden`), que
+continua valendo para os outros casos de falta de permissão: um script que trata o 6 como recusa do plano precisa
+passar a tratar o 11 e o 12.
+
+Com `COFFREBOX_TOKEN`, um dono sem plano ativo também sai com 12, e não mais com 5 (`auth_failed`): a credencial
+está boa, e trocá-la não resolve. O cache em disco é apagado, como na revogação (SDK Rust 0.5.0). O `coffre doctor`
+diz isso na linha da credencial.
+
+### Export pelo core
+
+O `coffre export` e o `coffre export open` passaram a usar o export do `coffrebox-core` 0.4.0, o mesmo que o cofre web
+usa. O formato do arquivo, as mensagens e os códigos de saída não mudam. Duas diferenças no scrypt:
+- o `coffre export` cifra sempre com o fator **18** (cerca de 256 MiB), e não mais com o fator que o age calibrava
+  para 1 s na máquina, até 21. Assim o arquivo abre em qualquer ferramenta age, inclusive no `typage`, que recusa
+  fator acima de 20;
+- o `coffre export open` aceita o fator até o teto de 21 em qualquer máquina (decisão de 09/12/2026). Antes valia
+  também o limite do age, o fator calibrado na máquina que abre mais 4, que numa máquina lenta recusaria um
+  arquivo de fator alto. Os arquivos já exportados continuam abrindo.
+
 ## 0.9.0
 
 ### `--vault` com credencial de aplicação

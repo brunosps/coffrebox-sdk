@@ -13,14 +13,17 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["app", "people"]
+default = ["app", "people", "export"]
 # npm SDK surface: application token, challenge and snapshot.
 app = []
 # Web vault surface: account, vaults, items, members and rotation.
 people = ["dep:qrcodegen"]
+# Vault export from the web vault (age with a passphrase, docs/CRYPTO.md §7). Brings age and scrypt,
+# so the npm SDK (`--features app`) stays without them.
+export = ["people", "coffrebox-core/export"]
 
 [dependencies]
-coffrebox-core = { path = "../coffrebox-core", version = "0.3.1" }
+coffrebox-core = { path = "../coffrebox-core", version = "0.4.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
@@ -54,3 +57,7 @@ required-features = ["people"]
 [[test]]
 name = "extension_pin"
 required-features = ["people"]
+
+[[test]]
+name = "export"
+required-features = ["export"]

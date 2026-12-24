@@ -10,15 +10,13 @@ use std::fs::File;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
-use age::secrecy::SecretString;
 use anyhow::Result;
 use base64::Engine as _;
-use coffrebox_core::item::ItemKind;
-use coffrebox_core::snapshot::DecryptedSnapshot;
-use serde::{Deserialize, Serialize};
+use coffrebox_core::exportar::{
+    self as formato, ArquivoExportado, Documento, ErroExport, Item, SENHA_MINIMA,
+};
 use serde_json::json;
-use uuid::Uuid;
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::contrato::{Codigo, emitir, emitir_so_json, falha};
 use crate::i18n::texto as t;
@@ -28,51 +26,8 @@ use crate::{
     resolve_vault_id, session_keyset, tela, valor_para_saida,
 };
 
-const FORMATO: &str = "coffrebox-export";
-const VERSAO: u32 = 1;
-/// Mínimo da senha de exportação, em caracteres.
-const SENHA_MINIMA: usize = 12;
 /// Maior arquivo que o `open` aceita: um cofre com muitos itens de arquivo de 64 KiB cabe com folga.
-const ARQUIVO_MAXIMO: u64 = 256 * 1024 * 1024;
-const CABECALHO_CSV: &str = "name,kind,value,username,url,note,totp,encoding";
-
-/// O documento dentro do arquivo age. Os nomes dos campos são contrato (`docs/CRYPTO.md` §7).
-#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
-struct Documento {
-    format: String,
-    version: u32,
-    exported_at: String,
-    vault: Cofre,
-    items: Vec<Item>,
-}
-
-#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
-struct Cofre {
-    id: String,
-    name: String,
-}
-
-/// Um item: texto em `value`; arquivo (`kind: "arquivo"`) em `value_base64`, com `size`. Zerado ao
-/// sair também quando o export para no meio (item de arquivo danificado).
-#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
-struct Item {
-    name: String,
-    kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    value: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    value_base64: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    size: Option<u64>,
-    #[serde(default)]
-    username: Option<String>,
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    note: Option<String>,
-    #[serde(default)]
-    totp: Option<String>,
-}
+const ARQUIVO_MAXIMO: u64 = formato::ARQUIVO_MAXIMO as u64;
 
 pub(crate) struct OpcoesDoExport {
     pub saida: PathBuf,
@@ -88,56 +43,6 @@ pub(crate) struct OpcoesDoOpen {
     pub csv: Option<PathBuf>,
     pub sim: bool,
     pub senha_da_entrada: bool,
-}
-
-fn tipo(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::Segredo => "segredo",
-        ItemKind::Login => "login",
-        ItemKind::Nota => "nota",
-    }
-}
-
-/// O documento a partir do cofre aberto e conferido. Item de arquivo quebrado é erro (o mesmo do
-/// `get`, que diz como gravar de novo): o export não sai pela metade.
-fn documento(dec: &DecryptedSnapshot, vault_id: Uuid) -> Result<Documento> {
-    let mut items = Vec::with_capacity(dec.items.len());
-    for item in &dec.items {
-        let p = &item.payload;
-        let comum = |kind: &str| Item {
-            name: p.nome.clone(),
-            kind: kind.to_string(),
-            value: None,
-            value_base64: None,
-            size: None,
-            username: p.usuario.clone(),
-            url: p.url.clone(),
-            note: p.nota.clone(),
-            totp: p.totp.clone(),
-        };
-        if p.arquivo.is_some() {
-            let tamanho = crate::bytes_do_arquivo(p)?.len() as u64;
-            let mut arquivo = comum("arquivo");
-            arquivo.value_base64 = Some(p.valor.clone());
-            arquivo.size = Some(tamanho);
-            items.push(arquivo);
-        } else {
-            let mut texto = comum(tipo(p.tipo));
-            texto.value = Some(p.valor.clone());
-            items.push(texto);
-        }
-    }
-    items.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(Documento {
-        format: FORMATO.to_string(),
-        version: VERSAO,
-        exported_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-        vault: Cofre {
-            id: vault_id.to_string(),
-            name: dec.meta.nome.clone(),
-        },
-        items,
-    })
 }
 
 // --- senha -----------------------------------------------------------------------------------
@@ -189,7 +94,7 @@ fn senha_nova(da_entrada: bool) -> Result<Zeroizing<String>> {
 }
 
 /// A senha para abrir um export: uma vez, sem eco (ou do stdin).
-fn senha_para_abrir(da_entrada: bool) -> Result<SecretString> {
+fn senha_para_abrir(da_entrada: bool) -> Result<Zeroizing<String>> {
     let senha = if da_entrada {
         primeira_linha()?
     } else if io::stdin().is_terminal() {
@@ -197,85 +102,41 @@ fn senha_para_abrir(da_entrada: bool) -> Result<SecretString> {
     } else {
         return Err(falha(Codigo::Uso, t("export.sem_terminal").to_string()));
     };
-    Ok(SecretString::from(senha.to_string()))
+    Ok(senha)
 }
 
 // --- age ------------------------------------------------------------------------------------
 
-/// O cabeçalho age de um export tem uns 150 bytes; acima disso, o arquivo não é um export (e um
-/// cabeçalho enorme faria o leitor do age trabalhar sem fim).
-const CABECALHO_MAXIMO: usize = 4096;
-/// Teto do fator de trabalho do scrypt (2 GiB de memória), ao abrir e ao exportar: decisão do dono,
-/// 09/12/2026, contra arquivo feito para esgotar a memória; todo export do coffre abre no coffre.
-const FATOR_MAXIMO: u8 = 21;
-
-/// Cifra o documento direto no escritor do age (o JSON em claro não passa por um buffer inteiro),
-/// com o fator do scrypt calibrado pelo age ou o dado.
-fn cifrar_com(doc: &Documento, senha: &str, fator: Option<u8>) -> Result<Vec<u8>> {
-    let mut destinatario = age::scrypt::Recipient::new(SecretString::from(senha.to_string()));
-    if let Some(fator) = fator {
-        destinatario.set_work_factor(fator);
-    }
-    let cifrador =
-        age::Encryptor::with_recipients(std::iter::once(&destinatario as &dyn age::Recipient))?;
-    let mut cifrado = Vec::new();
-    let mut escritor = cifrador.wrap_output(&mut cifrado)?;
-    serde_json::to_writer(&mut escritor, doc)?;
-    escritor.finish()?;
-    Ok(cifrado)
-}
-
-/// Cifra com a calibração do age (cerca de 1 s neste aparelho); numa máquina rápida a ponto de
-/// passar do teto, cifra de novo com o teto (21, decisão do dono), para o arquivo abrir no coffre.
-fn cifrar(doc: &Documento, senha: &str) -> Result<Vec<u8>> {
-    let cifrado = cifrar_com(doc, senha, None)?;
-    if fator_do_scrypt(&cifrado).is_some_and(|f| f > FATOR_MAXIMO) {
-        return cifrar_com(doc, senha, Some(FATOR_MAXIMO));
-    }
-    Ok(cifrado)
-}
-
-/// Senha errada (ou arquivo de outra senha) é autenticação recusada (5); o resto é arquivo que não
-/// é um export válido (3), como os outros arquivos locais.
-fn erro_do_age(erro: age::DecryptError) -> anyhow::Error {
-    use age::DecryptError as E;
+/// Erro do formato do export (core) na saída da CLI: o código e a mensagem de sempre.
+fn falha_do_export(erro: ErroExport) -> anyhow::Error {
     match erro {
-        E::DecryptionFailed | E::KeyDecryptionFailed | E::NoMatchingKeys => falha(
+        ErroExport::ArquivoDanificado(nome) => crate::falha_arquivo_quebrado(&nome),
+        ErroExport::SenhaErrada => falha(
             Codigo::AutenticacaoRecusada,
             t("export.senha_errada").to_string(),
         ),
-        E::ExcessiveWork { .. } => falha(
+        ErroExport::CustoExcessivo => falha(
             Codigo::Configuracao,
             t("export.custo_excessivo").to_string(),
         ),
-        _ => nao_e_export(),
+        ErroExport::NaoEExport => falha(Codigo::Configuracao, t("export.nao_e_export").to_string()),
+        ErroExport::AcimaDoTeto(fator) => falha(
+            Codigo::Configuracao,
+            tr!("export.acima_do_teto", fator = fator),
+        ),
+        ErroExport::NaoESenha => falha(Codigo::Configuracao, t("export.nao_e_senha").to_string()),
+        ErroExport::VersaoDesconhecida(versao) => falha(
+            Codigo::Configuracao,
+            tr!("export.versao_desconhecida", versao = versao),
+        ),
+        ErroExport::Corrompido => falha(Codigo::Configuracao, t("export.corrompido").to_string()),
+        ErroExport::SenhaCurta => falha(
+            Codigo::Uso,
+            tr!("export.senha_curta", minimo = SENHA_MINIMA),
+        ),
+        // Escrever num `Vec` com um único destinatário scrypt não falha; se falhar, é interno.
+        _ => falha(Codigo::Interno, erro.to_string()),
     }
-}
-
-fn nao_e_export() -> anyhow::Error {
-    falha(Codigo::Configuracao, t("export.nao_e_export").to_string())
-}
-
-/// O fator do scrypt da estrofe `-> scrypt <sal> <fator>` do cabeçalho, se houver.
-fn fator_do_scrypt(cabecalho: &[u8]) -> Option<u8> {
-    cabecalho
-        .split(|b| *b == b'\n')
-        .filter_map(|linha| linha.strip_prefix(b"-> scrypt "))
-        .find_map(|resto| {
-            std::str::from_utf8(resto)
-                .ok()?
-                .split(' ')
-                .nth(1)?
-                .parse()
-                .ok()
-        })
-}
-
-/// Um export conferido antes da senha, já na memória (o cifrado não é segredo): o tamanho exato
-/// dá a capacidade do texto em claro, mesmo vindo de um pipe.
-struct ArquivoExportado {
-    decifrador: age::Decryptor<io::Cursor<Vec<u8>>>,
-    tamanho: usize,
 }
 
 /// Lê o arquivo (até 256 MiB) e confere tudo o que dá sem a senha: fim do cabeçalho nos primeiros
@@ -298,71 +159,13 @@ fn preparar(caminho: &Path) -> Result<ArquivoExportado> {
             tr!("export.grande_demais", caminho = mostrado),
         ));
     }
-    conferir(cifrado)
-}
-
-/// A conferência sem a senha, sobre o arquivo já na memória.
-fn conferir(cifrado: Vec<u8>) -> Result<ArquivoExportado> {
-    let inicio = &cifrado[..cifrado.len().min(CABECALHO_MAXIMO)];
-    // O cabeçalho termina na linha do MAC (`--- <mac>`), que precisa caber nos 4 KiB.
-    let fim = inicio
-        .windows(5)
-        .position(|w| w == b"\n--- ")
-        .and_then(|i| inicio[i + 1..].iter().position(|b| *b == b'\n'));
-    if fim.is_none() {
-        return Err(nao_e_export());
-    }
-    if let Some(fator) = fator_do_scrypt(inicio).filter(|f| *f > FATOR_MAXIMO) {
-        return Err(falha(
+    formato::conferir(cifrado).map_err(|erro| match erro {
+        ErroExport::GrandeDemais => falha(
             Codigo::Configuracao,
-            tr!("export.acima_do_teto", fator = fator),
-        ));
-    }
-    let tamanho = cifrado.len();
-    let decifrador = age::Decryptor::new_buffered(io::Cursor::new(cifrado)).map_err(erro_do_age)?;
-    if !decifrador.is_scrypt() {
-        return Err(falha(
-            Codigo::Configuracao,
-            t("export.nao_e_senha").to_string(),
-        ));
-    }
-    Ok(ArquivoExportado {
-        decifrador,
-        tamanho,
+            tr!("export.grande_demais", caminho = mostrado),
+        ),
+        outro => falha_do_export(outro),
     })
-}
-
-/// Formato e versão, lidos antes do resto: uma versão nova diz que é nova, e não "não é export".
-#[derive(Deserialize)]
-struct Cabecalho {
-    format: String,
-    version: u32,
-}
-
-/// Decifra o export conferido com a senha e confere formato e versão.
-fn abrir(arquivo: ArquivoExportado, senha: SecretString) -> Result<Documento> {
-    let identidade = age::scrypt::Identity::new(senha);
-    let mut leitor = arquivo
-        .decifrador
-        .decrypt(std::iter::once(&identidade as &dyn age::Identity))
-        .map_err(erro_do_age)?;
-    // O texto em claro é menor que o cifrado: com essa capacidade o buffer não realoca, e nenhuma
-    // cópia velha do JSON fica sem zerar.
-    let mut claro = Zeroizing::new(Vec::with_capacity(arquivo.tamanho));
-    leitor
-        .read_to_end(&mut claro)
-        .map_err(|_| falha(Codigo::Configuracao, t("export.corrompido").to_string()))?;
-    let cabecalho: Cabecalho = serde_json::from_slice(&claro).map_err(|_| nao_e_export())?;
-    if cabecalho.format != FORMATO {
-        return Err(nao_e_export());
-    }
-    if cabecalho.version != VERSAO {
-        return Err(falha(
-            Codigo::Configuracao,
-            tr!("export.versao_desconhecida", versao = cabecalho.version),
-        ));
-    }
-    serde_json::from_slice(&claro).map_err(|_| nao_e_export())
 }
 
 /// O arquivo ficou só para o dono? Pendrive FAT/exFAT, pasta SMB e alguns volumes externos ignoram
@@ -380,75 +183,6 @@ fn so_para_voce(_caminho: &Path) -> bool {
 
 // --- CSV ------------------------------------------------------------------------------------
 
-/// Um campo RFC 4180, escrito direto no buffer do CSV (sem cópia temporária do valor): entre
-/// aspas, com as aspas dobradas, quando tem vírgula, aspas ou quebra de linha.
-fn campo_csv(saida: &mut String, valor: &str) {
-    if !valor.contains([',', '"', '\r', '\n']) {
-        saida.push_str(valor);
-        return;
-    }
-    saida.push('"');
-    for c in valor.chars() {
-        if c == '"' {
-            saida.push('"');
-        }
-        saida.push(c);
-    }
-    saida.push('"');
-}
-
-/// O máximo que um item ocupa no CSV: cada caractere pode dobrar (aspas), mais aspas, vírgulas e
-/// CRLF.
-fn tamanho_no_csv(i: &Item) -> usize {
-    let opcionais = [
-        &i.value,
-        &i.value_base64,
-        &i.username,
-        &i.url,
-        &i.note,
-        &i.totp,
-    ];
-    let textos: usize = opcionais
-        .iter()
-        .filter_map(|t| t.as_ref())
-        .map(String::len)
-        .sum();
-    2 * (i.name.len() + i.kind.len() + textos) + 32
-}
-
-/// O CSV (RFC 4180, CRLF): os valores como estão, binário em base64 com `encoding=base64`.
-fn csv(doc: &Documento) -> Zeroizing<String> {
-    // Reserva tudo de uma vez: crescer realocaria e deixaria cópias velhas dos valores na memória.
-    let capacidade: usize = doc.items.iter().map(tamanho_no_csv).sum();
-    let mut saida = Zeroizing::new(String::with_capacity(CABECALHO_CSV.len() + 2 + capacidade));
-    saida.push_str(CABECALHO_CSV);
-    saida.push_str("\r\n");
-    for item in &doc.items {
-        let (valor, encoding) = match &item.value_base64 {
-            Some(b64) => (b64.as_str(), "base64"),
-            None => (item.value.as_deref().unwrap_or(""), ""),
-        };
-        let campos = [
-            item.name.as_str(),
-            item.kind.as_str(),
-            valor,
-            item.username.as_deref().unwrap_or(""),
-            item.url.as_deref().unwrap_or(""),
-            item.note.as_deref().unwrap_or(""),
-            item.totp.as_deref().unwrap_or(""),
-            encoding,
-        ];
-        for (i, campo) in campos.iter().enumerate() {
-            if i > 0 {
-                saida.push(',');
-            }
-            campo_csv(&mut saida, campo);
-        }
-        saida.push_str("\r\n");
-    }
-    saida
-}
-
 /// O CSV sai em texto puro: só com a confirmação que diz o risco, ou com `--yes` e o aviso no
 /// stderr. Sem resposta (fora do terminal, sem `--yes`), nada é gravado.
 fn confirmar_csv(sim: bool) -> Result<()> {
@@ -464,7 +198,7 @@ fn confirmar_csv(sim: bool) -> Result<()> {
 }
 
 fn gravar_csv(caminho: &Path, doc: &Documento) -> Result<()> {
-    let conteudo = csv(doc);
+    let conteudo = formato::csv(doc);
     gravar_saida(
         &SaidaDoGet {
             caminho: caminho.to_path_buf(),
@@ -520,12 +254,14 @@ pub(crate) async fn cmd_export(
 
     let vault_id = resolve_vault_id(http, &sess, &keyset, vault_ref).await?;
     let (_, trusted) = open_trusted_vault(http, &sess, &keyset, vault_id).await?;
-    let doc = documento(&trusted.snapshot, vault_id)?;
+    let doc = formato::documento(&trusted.snapshot, chrono::Utc::now().timestamp())
+        .map_err(falha_do_export)?;
 
     let Some(senha) = senha else {
         return gravar_csv(&o.saida, &doc);
     };
-    gravar_saida(&destino, &cifrar(&doc, &senha)?)?;
+    let cifrado = formato::cifrar(&doc, &senha).map_err(falha_do_export)?;
+    gravar_saida(&destino, &cifrado)?;
     let mostrado = o.saida.display().to_string();
     // Cifrado, ainda protegido pela senha: grava e avisa (decisão do dono, 09/12/2026).
     if !so_para_voce(&o.saida) {
@@ -638,7 +374,8 @@ pub(crate) fn cmd_export_open(o: OpcoesDoOpen) -> Result<()> {
         }
     }
     let arquivo = preparar(&o.arquivo)?;
-    let doc = abrir(arquivo, senha_para_abrir(o.senha_da_entrada)?)?;
+    let doc =
+        formato::abrir(arquivo, &senha_para_abrir(o.senha_da_entrada)?).map_err(falha_do_export)?;
     if let Some(caminho) = &o.csv {
         confirmar_csv(o.sim)?;
         return gravar_csv(caminho, &doc);
@@ -659,6 +396,9 @@ pub(crate) fn cmd_export_open(o: OpcoesDoOpen) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use coffrebox_core::exportar::{Cofre, FATOR_MAXIMO, FORMATO, VERSAO, fator_do_scrypt};
+    use std::io::Write;
+    use uuid::Uuid;
 
     fn item(name: &str, value: &str) -> Item {
         Item {
@@ -697,7 +437,7 @@ mod tests {
         let mut login = item("site", "senha,com\"aspas\"\nquebra");
         login.kind = "login".into();
         login.username = Some("pessoa@ficticio.local".into());
-        let texto = csv(&doc(vec![arquivo, login, item("=FORMULA", "valor")]));
+        let texto = formato::csv(&doc(vec![arquivo, login, item("=FORMULA", "valor")]));
         assert_eq!(
             texto.as_str(),
             "name,kind,value,username,url,note,totp,encoding\r\n\
@@ -709,13 +449,11 @@ mod tests {
 
     const SENHA: &str = "senha-ficticia-longa";
 
-    fn senha(texto: &str) -> SecretString {
-        SecretString::from(texto.to_string())
-    }
-
     /// Confere e abre `bytes` com a senha, sem arquivo (a leitura do arquivo está em tests/exportar.rs).
     fn abrir_bytes(bytes: &[u8], com: &str) -> Result<Documento> {
-        conferir(bytes.to_vec()).and_then(|a| abrir(a, senha(com)))
+        formato::conferir(bytes.to_vec())
+            .and_then(|a| formato::abrir(a, com))
+            .map_err(falha_do_export)
     }
 
     fn codigo(resultado: Result<Documento>) -> Codigo {
@@ -724,7 +462,7 @@ mod tests {
 
     fn cifrado() -> Vec<u8> {
         let original = doc(vec![item("DATABASE_URL", "postgres://ficticio")]);
-        cifrar(&original, SENHA).unwrap()
+        formato::cifrar(&original, SENHA).unwrap()
     }
 
     #[test]

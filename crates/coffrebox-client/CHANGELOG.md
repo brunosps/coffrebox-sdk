@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+- New errors `Error::PlanInactive` (`COFFREBOX_PLAN_INACTIVE`) and `Error::PlanLimit`
+  (`COFFREBOX_PLAN_LIMIT`), read from the body of a `403`: the plan of the vault's owner is not active
+  (`read_only`), or it reached its limit (`plan_limit`, which the server does not send to applications
+  today). Both wipe the disk cache and the secrets in memory, as a revocation does. Until 0.4.0 these
+  answers came as `Error::Revoked`. When the owner subscribes again, the next `get` or `refresh` reads
+  the vault with the same credential.
+- Every `401`, and any other `403`, is still `Error::Revoked`.
+- Moves to `coffrebox-core` 0.4.0. The public `impl From<coffrebox_core::error::CoreError> for Error`
+  now takes the 0.4 `CoreError`, so code that converts a 0.3 `CoreError` into `coffrebox::Error` must
+  move to `coffrebox-core` 0.4 too.
+
 ## 0.4.0
 
 - `Client::vault().await` (and `blocking::Client::vault()`) returns the `VaultInfo` of the vault

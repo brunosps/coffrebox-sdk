@@ -71,7 +71,7 @@ coffre env --vault "Payments API" --format json --reveal
 Every command accepts `--json`: stdout carries a single JSON document and errors come out as JSON on
 stderr (`code`, `message`, `hint`, `docs`). Exit codes are stable and documented in the
 [CLI guide](https://coffrebox.net/docs/en/cli#errors-and-exit-codes): 4 means no session, 7 not found,
-9 server unavailable, 10 trust refused, and so on. `coffre completions bash|zsh|fish|powershell`
+9 server unavailable, 10 trust refused, 11 plan limit, 12 read-only vault, and so on. `coffre completions bash|zsh|fish|powershell`
 prints a completion script.
 
 Since 0.3.0 the old Portuguese names from 0.2.x are gone; see the [changelog](CHANGELOG.md).

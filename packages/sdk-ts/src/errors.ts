@@ -2,6 +2,8 @@
 export type CoffreboxErrorKind =
   | "NotFound"
   | "Revoked"
+  | "PlanInactive"
+  | "PlanLimit"
   | "Offline"
   | "Tampered"
   | "StaleCache"
@@ -11,6 +13,8 @@ export type CoffreboxErrorKind =
 export type CoffreboxErrorCode =
   | "COFFREBOX_NOT_FOUND"
   | "COFFREBOX_REVOKED"
+  | "COFFREBOX_PLAN_INACTIVE"
+  | "COFFREBOX_PLAN_LIMIT"
   | "COFFREBOX_OFFLINE"
   | "COFFREBOX_TAMPERED"
   | "COFFREBOX_STALE_CACHE"
@@ -19,6 +23,8 @@ export type CoffreboxErrorCode =
 const CODES: Record<CoffreboxErrorKind, CoffreboxErrorCode> = {
   NotFound: "COFFREBOX_NOT_FOUND",
   Revoked: "COFFREBOX_REVOKED",
+  PlanInactive: "COFFREBOX_PLAN_INACTIVE",
+  PlanLimit: "COFFREBOX_PLAN_LIMIT",
   Offline: "COFFREBOX_OFFLINE",
   Tampered: "COFFREBOX_TAMPERED",
   StaleCache: "COFFREBOX_STALE_CACHE",
@@ -56,6 +62,27 @@ export class NotFoundError extends CoffreboxError {
 export class RevokedError extends CoffreboxError {
   public constructor() {
     super("Revoked", "The application access was revoked or is not authorized by the server.");
+  }
+}
+
+/**
+ * The plan of the vault's owner is not active, so the server does not let applications read the
+ * vault. The disk cache is wiped. A new credential does not help: reads come back when the owner
+ * subscribes again.
+ */
+export class PlanInactiveError extends CoffreboxError {
+  public constructor() {
+    super(
+      "PlanInactive",
+      "The plan of this vault's owner is not active, so applications cannot read it.",
+    );
+  }
+}
+
+/** The plan of the vault's owner reached its limit. The disk cache is wiped. */
+export class PlanLimitError extends CoffreboxError {
+  public constructor() {
+    super("PlanLimit", "The plan limit of this vault's owner was reached.");
   }
 }
 

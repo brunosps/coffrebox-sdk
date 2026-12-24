@@ -227,6 +227,8 @@ fn erros_do_sdk_tem_texto_local_e_nao_repetem_detalhes_opacos() {
             key: "CHAVE_FICTICIA".into(),
         },
         coffrebox::Error::Revoked,
+        coffrebox::Error::PlanInactive,
+        coffrebox::Error::PlanLimit,
         coffrebox::Error::Offline {
             detail: "diagnostico-ficticio".into(),
         },

@@ -88,6 +88,8 @@ pub enum Codigo {
     Conflito,
     Indisponivel,
     ConfiancaRecusada,
+    LimiteDoPlano,
+    SoLeitura,
     SaidaRecusada,
 }
 
@@ -104,6 +106,8 @@ impl Codigo {
         Codigo::Conflito,
         Codigo::Indisponivel,
         Codigo::ConfiancaRecusada,
+        Codigo::LimiteDoPlano,
+        Codigo::SoLeitura,
         Codigo::SaidaRecusada,
     ];
 
@@ -120,6 +124,8 @@ impl Codigo {
             Codigo::Conflito => 8,
             Codigo::Indisponivel => 9,
             Codigo::ConfiancaRecusada => 10,
+            Codigo::LimiteDoPlano => 11,
+            Codigo::SoLeitura => 12,
             Codigo::SaidaRecusada => 77, // EX_NOPERM (sysexits), desde a 0.2.0
         }
     }
@@ -137,6 +143,8 @@ impl Codigo {
             Codigo::Conflito => "conflict",
             Codigo::Indisponivel => "unavailable",
             Codigo::ConfiancaRecusada => "trust_refused",
+            Codigo::LimiteDoPlano => "plan_limit",
+            Codigo::SoLeitura => "read_only",
             Codigo::SaidaRecusada => "output_refused",
         }
     }
@@ -166,6 +174,8 @@ impl Codigo {
             "forbidden" | "owner_only" | "registration_closed" | "invites_disabled" => {
                 Codigo::PermissaoNegada
             }
+            "plan_limit" => Codigo::LimiteDoPlano,
+            "read_only" => Codigo::SoLeitura,
             "not_found" => Codigo::NaoEncontrado,
             "conflict" | "email_has_account" => Codigo::Conflito,
             "rate_limited" | "internal_error" | "email_unavailable" => Codigo::Indisponivel,
@@ -191,6 +201,8 @@ impl Codigo {
         match code {
             "COFFREBOX_NOT_FOUND" => Codigo::NaoEncontrado,
             "COFFREBOX_REVOKED" => Codigo::AutenticacaoRecusada,
+            "COFFREBOX_PLAN_INACTIVE" => Codigo::SoLeitura,
+            "COFFREBOX_PLAN_LIMIT" => Codigo::LimiteDoPlano,
             "COFFREBOX_OFFLINE" | "COFFREBOX_STALE_CACHE" => Codigo::Indisponivel,
             "COFFREBOX_TAMPERED" => Codigo::ConfiancaRecusada,
             "COFFREBOX_INVALID_CONFIG" => Codigo::Configuracao,
@@ -378,6 +390,18 @@ mod tests {
             Codigo::da_api(403, "owner_only", false),
             Codigo::PermissaoNegada
         );
+        // As recusas do plano têm situação própria; os outros 403 continuam sem permissão.
+        assert_eq!(
+            Codigo::da_api(403, "plan_limit", false),
+            Codigo::LimiteDoPlano
+        );
+        assert_eq!(Codigo::da_api(403, "read_only", false), Codigo::SoLeitura);
+        assert_eq!(Codigo::da_api(403, "read_only", true), Codigo::SoLeitura);
+        assert_eq!(
+            Codigo::da_api(403, "forbidden", false),
+            Codigo::PermissaoNegada
+        );
+        assert_eq!(Codigo::da_api(403, "", false), Codigo::PermissaoNegada);
         assert_eq!(Codigo::da_api(404, "", false), Codigo::NaoEncontrado);
         assert_eq!(Codigo::da_api(409, "", false), Codigo::Conflito);
         assert_eq!(
@@ -397,6 +421,17 @@ mod tests {
             Codigo::da_api(403, "recovery_codes_unconfirmed", false),
             Codigo::Uso
         );
+    }
+
+    #[test]
+    fn mapa_do_sdk_separa_o_plano_da_revogacao() {
+        for (erro, situacao) in [
+            (coffrebox::Error::Revoked, Codigo::AutenticacaoRecusada),
+            (coffrebox::Error::PlanInactive, Codigo::SoLeitura),
+            (coffrebox::Error::PlanLimit, Codigo::LimiteDoPlano),
+        ] {
+            assert_eq!(Codigo::do_sdk(erro.code()), situacao);
+        }
     }
 
     #[test]

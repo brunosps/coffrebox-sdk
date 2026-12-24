@@ -1,6 +1,6 @@
 [package]
 name = "coffrebox-core"
-version = "0.3.1"
+version = "0.4.0"
 edition.workspace = true
 rust-version = "1.89"
 authors = ["Bruno Santos"]
@@ -14,6 +14,8 @@ keywords = ["coffrebox", "zero-knowledge", "hpke", "encryption", "secrets"]
 categories = ["cryptography", "wasm"]
 
 [dependencies]
+# Só com a feature `export` (ADR-004): o export cifrado do cofre, para a CLI e o WASM.
+age = { version = "0.13.0", default-features = false, optional = true }
 argon2 = { workspace = true }
 base64 = { workspace = true }
 chacha20poly1305 = { workspace = true }
@@ -35,6 +37,9 @@ zeroize = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["sys_rng", "wasm_js"] }
+
+[features]
+export = ["dep:age"]
 
 [dev-dependencies]
 proptest = { workspace = true }

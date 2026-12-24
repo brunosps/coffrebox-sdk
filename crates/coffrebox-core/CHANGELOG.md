@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- New `exportar` module behind the new `export` feature (off by default): the vault export of `coffre export`
+  (age with a passphrase, the `coffrebox-export` v1 JSON inside, and the RFC 4180 CSV) moved here from the CLI,
+  so the web vault (through the WASM) and the CLI produce the same file. `documento` (export time in Unix
+  seconds, written as RFC 3339 with seconds), `cifrar` (passphrase of at least 12 characters; scrypt work
+  factor fixed at 18, so any age implementation opens the file), `conferir` (up to 256 MiB, header checks
+  before the passphrase), `abrir` (work factor capped at 21), `csv` and the non-exhaustive `ErroExport`. The
+  format does not change (`docs/CRYPTO.md` §7 in the repository).
+
 ## 0.3.1
 
 - New `pin` module for the browser extension's PIN (`docs/CRYPTO.md` §5.7 in the repository):

@@ -71,7 +71,7 @@ The first prints `Good "coffrebox-release" signature for releases@coffrebox.net`
 ## Quickstart
 
 ```js
-// Node.js: npm install https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.1.0/brunosps00-coffrebox-0.1.0.tgz
+// Node.js: npm install https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.2.0/brunosps00-coffrebox-0.2.0.tgz
 import { Coffrebox } from "@brunosps00/coffrebox";
 const vault = await Coffrebox.load(); // COFFREBOX_URL + COFFREBOX_TOKEN
 ```

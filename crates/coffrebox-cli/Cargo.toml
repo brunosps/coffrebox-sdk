@@ -1,6 +1,6 @@
 [package]
 name = "coffrebox-cli"
-version = "0.9.0"
+version = "0.10.0"
 edition.workspace = true
 rust-version = "1.89"
 authors = ["Bruno Santos"]
@@ -18,15 +18,14 @@ path = "src/main.rs"
 
 [dependencies]
 base64 = { workspace = true }
-# Export cifrado (RF-16, ADR-004): formato age com senha (scrypt), aberto por qualquer ferramenta age.
-age = { version = "0.13.0", default-features = false }
 aho-corasick = { workspace = true }
 anyhow = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 clap_complete = { workspace = true }
-coffrebox = { path = "../coffrebox-client", version = "0.4.0" }
-coffrebox-core = { path = "../coffrebox-core", version = "0.3.1" }
+coffrebox = { path = "../coffrebox-client", version = "0.5.0" }
+# O export cifrado (RF-16, ADR-004) vem do core: o mesmo arquivo que o cofre web gera.
+coffrebox-core = { path = "../coffrebox-core", version = "0.4.0", features = ["export"] }
 httpdate = { workspace = true }
 keyring = { workspace = true }
 reqwest = { workspace = true }
@@ -43,6 +42,8 @@ zeroize = { workspace = true }
 nix = { workspace = true }
 
 [dev-dependencies]
+# Só nos testes: um arquivo age cifrado para chave, que o export não aceita.
+age = { version = "0.13.0", default-features = false }
 axum = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]

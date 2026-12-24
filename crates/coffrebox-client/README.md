@@ -20,7 +20,7 @@ secrets but can never read them.
 
 ```toml
 [dependencies]
-coffrebox = "0.4"
+coffrebox = "0.5"
 ```
 
 Minimum Rust version: 1.89.
@@ -124,6 +124,8 @@ codes as the npm SDK:
 |---|---|---|
 | `NotFound { key }` | `COFFREBOX_NOT_FOUND` | `get()` of a secret that does not exist. |
 | `Revoked` | `COFFREBOX_REVOKED` | The access was revoked (HTTP 401/403). The disk cache is wiped. |
+| `PlanInactive` | `COFFREBOX_PLAN_INACTIVE` | The plan of the vault's owner is not active, so the application cannot read. The disk cache is wiped. |
+| `PlanLimit` | `COFFREBOX_PLAN_LIMIT` | The plan limit of the vault's owner was reached. The disk cache is wiped. |
 | `Offline { detail }` | `COFFREBOX_OFFLINE` | Server unreachable and no usable cache (or `OfflineMode::Fail`). |
 | `Tampered { reason }` | `COFFREBOX_TAMPERED` | A signature, integrity or rollback check failed. |
 | `StaleCache` | `COFFREBOX_STALE_CACHE` | Server unreachable and the disk cache is older than `max_stale`. |
@@ -148,7 +150,8 @@ let shared = Client::connect(ClientConfig::new(&url, shared_token)).await?;
 - **Cache on disk is ciphertext only**, written atomically in
   `<cache_dir>/<app_id>/<vault_id>.snapshot` with mode `0600`.
 - **Rollback protection**: a revision lower than one already seen (in memory or on disk) is refused.
-- **Revocation**: on HTTP 401/403 the cache is wiped and `Error::Revoked` is returned.
+- **Revocation**: on HTTP 401/403 the cache is wiped and `Error::Revoked` is returned, or
+  `Error::PlanInactive` / `Error::PlanLimit` when the body of a 403 says the plan is the reason.
 
 ## Examples
 

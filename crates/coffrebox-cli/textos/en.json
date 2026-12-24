@@ -215,6 +215,8 @@
     "erros_sdk": {
       "COFFREBOX_NOT_FOUND": "The requested secret does not exist in the vault.",
       "COFFREBOX_REVOKED": "Application access was revoked or was not authorized by the server.",
+      "COFFREBOX_PLAN_INACTIVE": "The plan of this vault's owner is not active, so applications can't read it.",
+      "COFFREBOX_PLAN_LIMIT": "The plan limit of this vault's owner was reached.",
       "COFFREBOX_OFFLINE": "The server is unreachable and no offline cache is available.",
       "COFFREBOX_TAMPERED": "Snapshot integrity verification failed. Nothing was used.",
       "COFFREBOX_STALE_CACHE": "The server is unreachable and the encrypted cache is too old.",
@@ -762,6 +764,16 @@
       "ancora": "10-trust-refused",
       "dica": "Check the owner's fingerprint through another channel and run `coffre vault trust <vault>`."
     },
+    "plan_limit": {
+      "saida": "11",
+      "ancora": "11-plan-limit",
+      "dica": "Only the vault owner can change the plan, in Billing in the web vault."
+    },
+    "read_only": {
+      "saida": "12",
+      "ancora": "12-read-only",
+      "dica": "Writing, and reading by applications, come back when the vault owner subscribes again, in Billing in the web vault."
+    },
     "output_refused": {
       "saida": "77",
       "ancora": "77-output-refused",
@@ -874,6 +886,7 @@
       "recusada": "the server refused the credential ({status} {code})",
       "outro_cofre": "the server sent a vault that is not the credential's",
       "cofre": "the credential's vault did not pass the check: {erro}",
+      "sem_plano": "the credential is valid, but the plan of the vault's owner is not active, so it can't read",
       "vencida": "The application credential expired. Rotate it with `coffre app rotate` (the new one keeps the same name) and put the new one in COFFREBOX_TOKEN.",
       "substituida": "This credential was rotated and the rotation window closed: use the new one (`coffre app ls` shows the chain).",
       "passo_use_a_nova": "Replace COFFREBOX_TOKEN with the new credential before the window ends.",
@@ -968,7 +981,7 @@
     "senha_vazia": "The first line of standard input is empty: send the export passphrase on it.",
     "senha_curta": "The export passphrase needs at least {minimo} characters. Outside Coffrebox, it is the file's only protection.",
     "senha_errada": "Wrong passphrase: this file does not open with it.",
-    "custo_excessivo": "The file asks for more passphrase work than this device accepts: open it on a faster device.",
+    "custo_excessivo": "The file asks for more passphrase work than coffre accepts: open it with age (age -d).",
     "nao_e_export": "This file is not a Coffrebox export, or it is damaged.",
     "nao_e_senha": "This age file was encrypted to keys, not with a passphrase: open it with age and its key.",
     "corrompido": "The file is damaged: its content does not match the encryption.",

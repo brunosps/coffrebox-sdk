@@ -20,10 +20,10 @@ vault into `process.env` at startup; the server stores the secrets but can never
 ## Install
 
 The package is not on the npm registry: it ships as a tarball attached to a signed
-[release](https://github.com/brunosps/coffrebox-sdk/releases/tag/sdk-ts-v0.1.0) of this repository. Install it by its URL:
+[release](https://github.com/brunosps/coffrebox-sdk/releases/tag/sdk-ts-v0.2.0) of this repository. Install it by its URL:
 
 ```sh
-npm install https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.1.0/brunosps00-coffrebox-0.1.0.tgz
+npm install https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.2.0/brunosps00-coffrebox-0.2.0.tgz
 ```
 
 The release is immutable: once published, nobody can replace the tarball, not even with the GitHub
@@ -33,12 +33,12 @@ gets the same bytes. To check the tarball before the first install, save the key
 from the checked file:
 
 ```sh
-B=https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.1.0
-curl -fLO $B/brunosps00-coffrebox-0.1.0.tgz -fLO $B/SHA256SUMS -fLO $B/SHA256SUMS.sig
+B=https://github.com/brunosps/coffrebox-sdk/releases/download/sdk-ts-v0.2.0
+curl -fLO $B/brunosps00-coffrebox-0.2.0.tgz -fLO $B/SHA256SUMS -fLO $B/SHA256SUMS.sig
 ssh-keygen -Y verify -f allowed_signers -I releases@coffrebox.net -n coffrebox-release \
   -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-npm install ./brunosps00-coffrebox-0.1.0.tgz
+npm install ./brunosps00-coffrebox-0.2.0.tgz
 ```
 
 Without the SDK, any language works with the [`coffre` CLI](https://coffrebox.net/docs/en/cli):
@@ -165,6 +165,8 @@ values or tokens.
 |---|---|---|
 | `NotFoundError` | `COFFREBOX_NOT_FOUND` | `get()` of a secret that does not exist. |
 | `RevokedError` | `COFFREBOX_REVOKED` | The access was revoked (HTTP 401/403). The disk cache is wiped. |
+| `PlanInactiveError` | `COFFREBOX_PLAN_INACTIVE` | The plan of the vault's owner is not active, so the application cannot read. The disk cache is wiped. |
+| `PlanLimitError` | `COFFREBOX_PLAN_LIMIT` | The plan limit of the vault's owner was reached. The disk cache is wiped. |
 | `OfflineError` | `COFFREBOX_OFFLINE` | Server unreachable and no usable cache (or `offline: "fail"`). |
 | `TamperedError` | `COFFREBOX_TAMPERED` | A signature, integrity or rollback check failed. Nothing from that response is used. |
 | `StaleCacheError` | `COFFREBOX_STALE_CACHE` | Server unreachable and the disk cache is older than `maxStaleMs`. |
@@ -203,7 +205,8 @@ const apiKey = await shared.get("PAYMENTS_API_KEY");
   `<cacheDir>/<app_id>/<vault_id>.snapshot`, written atomically with mode `0600`.
 - **Rollback protection**: a snapshot with a revision lower than one already seen (in memory or on
   disk) is refused, so a server cannot bring back an old secret.
-- **Revocation**: on HTTP 401/403 the SDK wipes the cache and throws `RevokedError`.
+- **Revocation**: on HTTP 401/403 the SDK wipes the cache and throws `RevokedError`, or
+  `PlanInactiveError` / `PlanLimitError` when the body of a 403 says the plan is the reason.
 - Use `https://` in production; the SDK warns about plain `http://` outside localhost.
 
 ## Examples

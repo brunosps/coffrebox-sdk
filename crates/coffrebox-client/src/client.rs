@@ -370,7 +370,7 @@ impl Client {
     /// Validity of this application credential (expiry and, during a rotation, when it retires), from
     /// the last token exchange with the server. `None` until the client has talked to the server
     /// (for example, when it started from the disk cache while offline), after [`Client::close`] and
-    /// after the server refused the credential ([`Error::Revoked`]). The blocking client does not
+    /// after the server refused the credential ([`Error::Revoked`], [`Error::PlanInactive`]). The blocking client does not
     /// expose it.
     pub async fn credential_validity(&self) -> Option<CredentialValidity> {
         self.inner
@@ -389,7 +389,7 @@ impl Client {
         let _guard = self.inner.refresh_lock.lock().await;
         match self.try_online_refresh().await {
             Ok(()) => Ok(()),
-            Err(Error::Revoked) => {
+            Err(refused) if refused.wipes_cache() => {
                 wipe_app_cache(&self.inner.app_cache_dir);
                 let mut st = self.inner.state.write().await;
                 st.secrets.clear();
@@ -397,7 +397,7 @@ impl Client {
                 st.vault = None;
                 st.cached_snapshot = None;
                 *self.inner.session.lock().await = None;
-                Err(Error::Revoked)
+                Err(refused)
             }
             Err(Error::Offline { detail }) => self.fallback_offline(&detail).await,
             Err(other) => Err(other),
@@ -482,7 +482,7 @@ impl Client {
             })?;
         match resp.status().as_u16() {
             200 => Ok(resp),
-            401 | 403 => Err(Error::Revoked),
+            401 | 403 => Err(refusal(resp).await),
             code => Err(Error::offline(format!(
                 "the server answered HTTP {code} ({what})"
             ))),
@@ -598,7 +598,7 @@ impl Client {
                 self.apply_decrypted(wire_snap, dec).await;
                 Ok(())
             }
-            401 | 403 => Err(Error::Revoked),
+            401 | 403 => Err(refusal(resp).await),
             code => Err(Error::offline(format!(
                 "the server answered HTTP {code} (snapshot)"
             ))),
@@ -684,6 +684,26 @@ impl Client {
             }
         }
     }
+}
+
+/// The error of a `401` or `403`. Only a `403` has its body read, up to 16 KiB and 3 seconds, because
+/// the cache is wiped after this; a body that cannot be read counts as a revocation.
+async fn refusal(mut resp: reqwest::Response) -> Error {
+    const MAX_BODY: usize = 16 * 1024;
+    let status = resp.status().as_u16();
+    let mut body = Vec::new();
+    if status == 403 {
+        let read = async {
+            while let Ok(Some(chunk)) = resp.chunk().await {
+                body.extend_from_slice(&chunk);
+                if body.len() > MAX_BODY {
+                    break;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(3), read).await;
+    }
+    Error::refused(status, &body)
 }
 
 /// Secrets by name, and the mark and kind of the file items among them.

@@ -215,6 +215,8 @@
     "erros_sdk": {
       "COFFREBOX_NOT_FOUND": "O segredo solicitado não existe no cofre.",
       "COFFREBOX_REVOKED": "O acesso da aplicação foi revogado ou não foi autorizado pelo servidor.",
+      "COFFREBOX_PLAN_INACTIVE": "O plano do dono deste cofre não está ativo, então as aplicações não leem.",
+      "COFFREBOX_PLAN_LIMIT": "O limite do plano do dono deste cofre foi atingido.",
       "COFFREBOX_OFFLINE": "O servidor está inacessível e não há cache disponível para uso offline.",
       "COFFREBOX_TAMPERED": "A verificação de integridade do snapshot falhou. Nada foi usado.",
       "COFFREBOX_STALE_CACHE": "O servidor está inacessível e o cache cifrado está antigo demais.",
@@ -762,6 +764,16 @@
       "ancora": "10-confianca-recusada",
       "dica": "Confira a impressão digital do dono por outro canal e rode `coffre vault trust <cofre>`."
     },
+    "plan_limit": {
+      "saida": "11",
+      "ancora": "11-limite-do-plano",
+      "dica": "Só quem é dono do cofre muda o plano, na Cobrança do cofre web."
+    },
+    "read_only": {
+      "saida": "12",
+      "ancora": "12-so-leitura",
+      "dica": "A escrita e a leitura pelas aplicações voltam quando quem é dono do cofre assinar de novo, na Cobrança do cofre web."
+    },
     "output_refused": {
       "saida": "77",
       "ancora": "77-saida-recusada",
@@ -874,6 +886,7 @@
       "recusada": "o servidor recusou a credencial ({status} {code})",
       "outro_cofre": "o servidor mandou um cofre que não é o da credencial",
       "cofre": "o cofre da credencial não passou na conferência: {erro}",
+      "sem_plano": "a credencial vale, mas o plano de quem é dono do cofre não está ativo, então ela não lê",
       "vencida": "A credencial de aplicação venceu. Troque-a com `coffre app rotate` (a nova fica com o mesmo nome) e ponha a nova no COFFREBOX_TOKEN.",
       "substituida": "Esta credencial foi trocada e a janela de troca fechou: use a nova (`coffre app ls` mostra a cadeia).",
       "passo_use_a_nova": "Troque o COFFREBOX_TOKEN pela credencial nova antes do fim da janela.",
@@ -968,7 +981,7 @@
     "senha_vazia": "A primeira linha da entrada padrão está vazia: mande a senha da exportação nela.",
     "senha_curta": "A senha da exportação precisa de pelo menos {minimo} caracteres. Fora do Coffrebox, ela é a única proteção do arquivo.",
     "senha_errada": "Senha errada: este arquivo não abre com ela.",
-    "custo_excessivo": "O arquivo pede mais trabalho de senha do que este aparelho aceita: abra-o num aparelho mais rápido.",
+    "custo_excessivo": "O arquivo pede mais trabalho de senha do que o coffre aceita: abra-o com o age (age -d).",
     "nao_e_export": "Este arquivo não é uma exportação do Coffrebox, ou está danificado.",
     "nao_e_senha": "Este arquivo age foi cifrado para chaves, não com senha: abra-o com o age e a chave dele.",
     "corrompido": "O arquivo está danificado: o conteúdo não confere com a cifra.",

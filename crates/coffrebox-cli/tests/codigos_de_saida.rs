@@ -76,6 +76,10 @@ async fn respostas_de_erro_do_servidor_viram_a_situacao_certa() {
     let casos = [
         (401, "unauthorized", 4, "4-sem-sessao"),
         (403, "owner_only", 6, "6-sem-permissao"),
+        (403, "forbidden", 6, "6-sem-permissao"),
+        (403, "", 6, "6-sem-permissao"),
+        (403, "plan_limit", 11, "11-limite-do-plano"),
+        (403, "read_only", 12, "12-so-leitura"),
         // O `code` do corpo vence o status quando discordam.
         (403, "recovery_codes_unconfirmed", 2, "2-uso-errado"),
         (400, "not_found", 7, "7-nao-encontrado"),
@@ -130,6 +134,77 @@ async fn gravacao_recusada_sai_com_8_sem_mostrar_o_valor() {
         1
     );
     saiu_com(&out, 8, "8-conflito", "Rode de novo");
+}
+
+/// RF-5.3: a recusa do plano mostra só a mensagem do servidor, sem o JSON, também no comando que não a
+/// mostrava (`rm`), e o `--json` tem os mesmos quatro campos das outras situações.
+#[tokio::test]
+async fn recusa_do_plano_mostra_a_mensagem_do_servidor() {
+    const MENSAGEM: &str = "Mensagem fictícia do plano.";
+    let casos = [
+        (
+            "read_only",
+            json!({ "error": { "code": "read_only", "message": format!("{MENSAGEM}\u{1b}[31m\nerro: falso") } }),
+            12,
+            "12-so-leitura",
+            "voltam quando quem é dono do cofre assinar de novo",
+        ),
+        (
+            "plan_limit",
+            json!({ "error": {
+                "code": "plan_limit", "message": MENSAGEM, "resource": "seats", "in_use": 2, "limit": 2,
+            } }),
+            11,
+            "11-limite-do-plano",
+            "Só quem é dono do cofre muda o plano",
+        ),
+    ];
+    for (code, corpo, saida, ancora, dica) in casos {
+        let (srv, home, vault_id) = cofre_da_dona(
+            "codigo-plano",
+            &[("OUTRA_FICTICIA", "outro-ficticio")],
+            |_| {},
+        )
+        .await;
+        for rota in ["mutations", "invites"] {
+            srv.route(
+                "POST",
+                &format!("/api/v1/vaults/{vault_id}/{rota}"),
+                403,
+                corpo.clone(),
+            );
+        }
+        for args in [
+            vec!["rm", &vault_id, "OUTRA_FICTICIA"],
+            vec!["member", "invite", &vault_id, "p@ficticio.local"],
+        ] {
+            let out = rodar(&args, &home).await;
+            saiu_com(&out, saida, ancora, dica);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.starts_with(&format!("erro: {MENSAGEM}")),
+                "{args:?}: {stderr}"
+            );
+            // Sem o JSON da resposta, e com a mensagem numa linha só, sem controles.
+            assert!(!stderr.contains("\"error\""), "{args:?}: {stderr}");
+            assert!(
+                !stderr.contains('\u{1b}') && !stderr.contains("\nerro: falso"),
+                "{args:?}: {stderr}"
+            );
+
+            let mut com_json = vec!["--json"];
+            com_json.extend(&args);
+            let out = rodar(&com_json, &home).await;
+            assert_eq!(out.status.code(), Some(saida));
+            let doc: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+            let erro = doc["error"].as_object().unwrap();
+            assert_eq!(erro["code"], code);
+            assert!(erro["message"].as_str().unwrap().starts_with(MENSAGEM));
+            let mut campos: Vec<&str> = erro.keys().map(String::as_str).collect();
+            campos.sort_unstable();
+            assert_eq!(campos, ["code", "docs", "hint", "message"]);
+        }
+    }
 }
 
 #[tokio::test]

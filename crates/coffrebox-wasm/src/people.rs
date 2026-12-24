@@ -1197,3 +1197,79 @@ pub fn pin_open(pin: &str, user_id_str: &str, envelope: &str) -> Result<String, 
     }))
     .map_err(|_| WasmError::msg(PIN_WRONG))
 }
+
+// --- Export (Phase 8, RF-7) -------------------------------------------------------------------
+
+/// Export errors as tagged text. A damaged file item carries its name (JSON), which stays in the
+/// browser: the page shows which item to fix and never sends the message to the server.
+#[cfg(feature = "export")]
+fn export_err(err: coffrebox_core::exportar::ErroExport) -> WasmError {
+    use coffrebox_core::exportar::ErroExport;
+    match err {
+        ErroExport::SenhaCurta => WasmError::msg(format!("[EXPORT_SHORT_PASSPHRASE] {err}")),
+        ErroExport::ArquivoDanificado(name) => WasmError::msg(format!(
+            "[EXPORT_DAMAGED_ITEM] {}",
+            serde_json::json!({ "name": name })
+        )),
+        other => WasmError::msg(format!("[EXPORT] {other}")),
+    }
+}
+
+#[cfg(feature = "export")]
+fn export_document(json: &str) -> Result<coffrebox_core::exportar::Documento, WasmError> {
+    use coffrebox_core::exportar::{Documento, FORMATO, VERSAO};
+    let doc: Documento = serde_json::from_str(json)
+        .map_err(|_| WasmError::msg("[FORMAT] invalid export document"))?;
+    if doc.format != FORMATO || doc.version != VERSAO {
+        return Err(WasmError::msg(
+            "[FORMAT] not a coffrebox-export v1 document",
+        ));
+    }
+    Ok(doc)
+}
+
+/// The export document (`coffrebox-export` v1, JSON) of a vault already verified in this browser:
+/// the snapshot is verified again against the local trust state, as in `decrypt_user_snapshot`,
+/// and the document is built by the core, the same as `coffre export` builds it. Any member who
+/// reads the vault exports (RF-7.4). `exported_at_s` is the export time in Unix seconds.
+#[cfg(feature = "export")]
+#[wasm_bindgen]
+pub fn exportar_documento(
+    session_json: &str,
+    snapshot_json: &str,
+    trust_state: &str,
+    exported_at_s: f64,
+) -> Result<String, WasmError> {
+    if !exported_at_s.is_finite() {
+        return Err(WasmError::msg("[FORMAT] invalid export time"));
+    }
+    let session: UnlockedWebSession = serde_json::from_str(session_json)
+        .map_err(|_| WasmError::msg("[FORMAT] invalid session"))?;
+    let keyset = session.to_keyset()?;
+    let snapshot: EncryptedSnapshot = serde_json::from_str(snapshot_json)
+        .map_err(|_| WasmError::msg("[TAMPERED] invalid snapshot JSON"))?;
+    let (trusted, _) = verify_with_trust_state(&session, &keyset, &snapshot, trust_state, None)?;
+    let doc = coffrebox_core::exportar::documento(&trusted.snapshot, exported_at_s.floor() as i64)
+        .map_err(export_err)?;
+    serde_json::to_string(&doc)
+        .map_err(|_| WasmError::msg("[FORMAT] failed to serialize the export document"))
+}
+
+/// The export file: the document encrypted with age and the export passphrase (at least 12
+/// characters, scrypt work factor 18). The web vault calls it from a worker, in an instance of its
+/// own: scrypt takes about 256 MiB, and running out of memory there leaves the session's keys alone.
+#[cfg(feature = "export")]
+#[wasm_bindgen]
+pub fn exportar_cofre(documento_json: &str, passphrase: &str) -> Result<Vec<u8>, WasmError> {
+    let doc = export_document(documento_json)?;
+    coffrebox_core::exportar::cifrar(&doc, passphrase).map_err(export_err)
+}
+
+/// The export as CSV in plain text (RFC 4180, CRLF), the same as `coffre export --csv`. The page
+/// asks for the risk confirmation before calling it.
+#[cfg(feature = "export")]
+#[wasm_bindgen]
+pub fn exportar_csv(documento_json: &str) -> Result<String, WasmError> {
+    let doc = export_document(documento_json)?;
+    Ok(coffrebox_core::exportar::csv(&doc).as_str().to_owned())
+}

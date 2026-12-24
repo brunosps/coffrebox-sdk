@@ -666,6 +666,8 @@ async fn recusa_da_credencial(resp: reqwest::Response) -> Result<reqwest::Respon
     let causa = match code {
         "app_expired" => t("doctor.credencial.vencida").to_string(),
         "app_replaced" => t("doctor.credencial.substituida").to_string(),
+        // A credencial está boa: trocar não resolve.
+        "read_only" => t("doctor.credencial.sem_plano").to_string(),
         _ => tr!("doctor.credencial.recusada", status = status, code = code),
     };
     Err(falha(Codigo::da_api(status.as_u16(), code, true), causa))

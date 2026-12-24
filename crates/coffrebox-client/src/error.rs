@@ -13,6 +13,16 @@ pub enum Error {
     #[error("the application access was revoked or is not authorized by the server")]
     Revoked,
 
+    /// The plan of the vault's owner is not active, so the server does not let applications read the
+    /// vault. The disk cache is wiped. A new credential does not help: reads come back when the owner
+    /// subscribes again.
+    #[error("the plan of this vault's owner is not active, so applications cannot read it")]
+    PlanInactive,
+
+    /// The plan of the vault's owner reached its limit. The disk cache is wiped.
+    #[error("the plan limit of this vault's owner was reached")]
+    PlanLimit,
+
     /// The server is unreachable and no usable cache is available (or [`crate::OfflineMode::Fail`]).
     #[error("the server is unreachable and no offline cache is available: {detail}")]
     Offline { detail: String },
@@ -44,6 +54,8 @@ impl Error {
         match self {
             Self::NotFound { .. } => "COFFREBOX_NOT_FOUND",
             Self::Revoked => "COFFREBOX_REVOKED",
+            Self::PlanInactive => "COFFREBOX_PLAN_INACTIVE",
+            Self::PlanLimit => "COFFREBOX_PLAN_LIMIT",
             Self::Offline { .. } => "COFFREBOX_OFFLINE",
             Self::Tampered { .. } => "COFFREBOX_TAMPERED",
             Self::StaleCache => "COFFREBOX_STALE_CACHE",
@@ -52,6 +64,32 @@ impl Error {
             Self::NotAFile { .. } => "COFFREBOX_NOT_A_FILE",
             Self::InvalidFile { .. } => "COFFREBOX_INVALID_FILE",
         }
+    }
+
+    /// A `401` or `403` from the server, by the `error.code` of its body. Anything that is not a plan
+    /// refusal (another code, no body, a `401`) is [`Error::Revoked`].
+    pub(crate) fn refused(status: u16, body: &[u8]) -> Self {
+        #[derive(serde::Deserialize)]
+        struct Body {
+            error: Detail,
+        }
+        #[derive(serde::Deserialize)]
+        struct Detail {
+            code: String,
+        }
+        if status != 403 {
+            return Self::Revoked;
+        }
+        match serde_json::from_slice::<Body>(body) {
+            Ok(b) if b.error.code == "read_only" => Self::PlanInactive,
+            Ok(b) if b.error.code == "plan_limit" => Self::PlanLimit,
+            _ => Self::Revoked,
+        }
+    }
+
+    /// The server refused this application: the disk cache and the secrets in memory are wiped.
+    pub(crate) fn wipes_cache(&self) -> bool {
+        matches!(self, Self::Revoked | Self::PlanInactive | Self::PlanLimit)
     }
 
     pub(crate) fn offline(detail: impl Into<String>) -> Self {
@@ -113,6 +151,8 @@ mod tests {
     #[test]
     fn codes_match_the_npm_sdk() {
         assert_eq!(Error::Revoked.code(), "COFFREBOX_REVOKED");
+        assert_eq!(Error::PlanInactive.code(), "COFFREBOX_PLAN_INACTIVE");
+        assert_eq!(Error::PlanLimit.code(), "COFFREBOX_PLAN_LIMIT");
         assert_eq!(Error::offline("x").code(), "COFFREBOX_OFFLINE");
         assert_eq!(Error::tampered("x").code(), "COFFREBOX_TAMPERED");
         assert_eq!(Error::StaleCache.code(), "COFFREBOX_STALE_CACHE");
@@ -121,5 +161,26 @@ mod tests {
             Error::from(CoreError::RollbackDetected).code(),
             "COFFREBOX_TAMPERED"
         );
+    }
+
+    #[test]
+    fn only_a_403_with_a_plan_code_is_a_plan_refusal() {
+        let body = |code: &str| format!(r#"{{"error":{{"code":"{code}","message":"x"}}}}"#);
+        let cases = [
+            (403, body("read_only"), Error::PlanInactive),
+            (403, body("plan_limit"), Error::PlanLimit),
+            (403, body("forbidden"), Error::Revoked),
+            (403, String::new(), Error::Revoked),
+            (403, "<html>proxy</html>".into(), Error::Revoked),
+            (403, r#"{"error":"read_only"}"#.into(), Error::Revoked),
+            (401, body("read_only"), Error::Revoked),
+            (401, body("app_expired"), Error::Revoked),
+        ];
+        for (status, body, expected) in cases {
+            let err = Error::refused(status, body.as_bytes());
+            assert_eq!(err, expected, "{status} {body}");
+            assert!(err.wipes_cache());
+        }
+        assert!(!Error::offline("x").wipes_cache());
     }
 }

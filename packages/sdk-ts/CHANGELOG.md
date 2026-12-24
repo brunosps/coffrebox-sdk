@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- New errors `PlanInactiveError` (`COFFREBOX_PLAN_INACTIVE`) and `PlanLimitError`
+  (`COFFREBOX_PLAN_LIMIT`), read from the body of a `403`: the plan of the vault's owner is not active
+  (`read_only`), or it reached its limit (`plan_limit`, which the server does not send to applications
+  today). Both wipe the disk cache and the secrets in memory, as a revocation does. Until 0.1.0 these
+  answers came as `RevokedError`. When the owner subscribes again, the next `get()` or `refresh()`
+  reads the vault with the same credential.
+- Every `401`, and any other `403`, is still `RevokedError`.
+
 ## 0.1.0 (beta)
 
 First public release.

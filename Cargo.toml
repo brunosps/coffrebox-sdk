@@ -8,12 +8,18 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Bruno Santos"]
 repository = "https://github.com/brunosps/coffrebox-sdk"
 
 [profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
 opt-level = 3
 
 [profile.dev.package.blake2]

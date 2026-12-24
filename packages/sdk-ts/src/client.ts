@@ -6,9 +6,12 @@ import {
   writeAtomicSnapshot,
 } from "./cache.js";
 import {
+  type CoffreboxError,
   ConfigError,
   NotFoundError,
   OfflineError,
+  PlanInactiveError,
+  PlanLimitError,
   RevokedError,
   StaleCacheError,
   TamperedError,
@@ -321,7 +324,11 @@ export class Coffrebox {
     try {
       await this.#onlineRefresh();
     } catch (err) {
-      if (err instanceof RevokedError) {
+      if (
+        err instanceof RevokedError ||
+        err instanceof PlanInactiveError ||
+        err instanceof PlanLimitError
+      ) {
         await wipeAppCacheDir(this.#appCacheDir);
         this.#secrets.clear();
         this.#cachedSnapshot = null;
@@ -348,7 +355,7 @@ export class Coffrebox {
       throw new OfflineError(`Could not reach the server (${what}).`);
     }
     if (res.status === 401 || res.status === 403) {
-      throw new RevokedError();
+      throw await refusal(res);
     }
     if (!res.ok) {
       throw new OfflineError(`The server answered HTTP ${res.status} (${what}).`);
@@ -409,7 +416,7 @@ export class Coffrebox {
     }
 
     if (snapRes.status === 401 || snapRes.status === 403) {
-      throw new RevokedError();
+      throw await refusal(snapRes);
     }
     if (snapRes.status === 304 && this.#cachedSnapshot !== null) {
       const dec = verifyAndDecryptSnapshotWithWasm(
@@ -549,4 +556,64 @@ export class Coffrebox {
       }
     }
   }
+}
+
+const REFUSAL_BODY_TIMEOUT_MS = 3000;
+const REFUSAL_BODY_MAX_BYTES = 16 * 1024;
+
+/**
+ * The JSON body of a refusal, or `null`. The cache is wiped after this, so the body is bounded in
+ * time and in size: past either one the read is cancelled, which also closes the connection.
+ */
+async function refusalBody(res: Response): Promise<unknown> {
+  const reader = res.body?.getReader();
+  if (reader === undefined) {
+    return null;
+  }
+  const cancel = () => void reader.cancel().catch(() => undefined);
+  // A cancelled read ends as `done`, and what came until then is not valid JSON or is not used.
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    cancel();
+  }, REFUSAL_BODY_TIMEOUT_MS);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return expired ? null : JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+      }
+      size += value.byteLength;
+      if (size > REFUSAL_BODY_MAX_BYTES) {
+        cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The error of a `401` or `403`, by the `error.code` of the body. Anything that is not a plan
+ * refusal (another code, no body, a `401`) is a revocation.
+ */
+async function refusal(res: Response): Promise<CoffreboxError> {
+  if (res.status !== 403) {
+    return new RevokedError();
+  }
+  const body = (await refusalBody(res)) as { error?: { code?: unknown } } | null;
+  const code = body?.error?.code;
+  if (code === "read_only") {
+    return new PlanInactiveError();
+  }
+  if (code === "plan_limit") {
+    return new PlanLimitError();
+  }
+  return new RevokedError();
 }

@@ -210,20 +210,52 @@ async fn sessao_legivel_por_outros_sai_3_e_diz_o_arquivo() {
     );
 }
 
-#[tokio::test]
-async fn credencial_recusada_sai_5_sem_mostrar_o_token() {
-    let (srv, home, _) = cofre_da_dona("doctor-app", &[], |_| {}).await;
+/// Um `home` sem sessão, com o desafio da aplicação recusado por `status`, e o token de uma credencial.
+async fn app_recusada(
+    prefixo: &str,
+    status: u16,
+    code: &str,
+    message: &str,
+) -> (FakeServer, PathBuf, String) {
+    let (srv, home, _) = cofre_da_dona(prefixo, &[], |_| {}).await;
     preparar(&srv, &home);
     std::fs::remove_file(home.join("session.json")).unwrap();
     srv.route(
         "POST",
         "/api/v1/apps/auth/challenge",
-        401,
-        json!({ "error": { "code": "revoked", "message": "revogada" } }),
+        status,
+        json!({ "error": { "code": code, "message": message } }),
     );
     let dona = Persona::new("dona@ficticio.local");
-    let app = AppCredentials::generate(new_id(), dona.keys.sign_public_bytes()).unwrap();
-    let token = app.to_token();
+    let token = AppCredentials::generate(new_id(), dona.keys.sign_public_bytes())
+        .unwrap()
+        .to_token()
+        .to_string();
+    (srv, home, token)
+}
+
+/// Fase 8, 20.0: com o plano do dono parado, a linha diz que a credencial está boa, e a saída é 12.
+#[tokio::test]
+async fn credencial_com_o_plano_do_dono_parado_sai_12() {
+    let (srv, home, token) = app_recusada("doctor-plano", 403, "read_only", "so leitura").await;
+    let envs = [
+        ("COFFREBOX_URL", srv.url.as_str()),
+        ("COFFREBOX_TOKEN", token.as_str()),
+    ];
+    let saida = doctor(&home, &[], &envs).await;
+    assert_eq!(saida.codigo, Some(12), "{}{}", saida.stdout, saida.stderr);
+    assert!(
+        saida
+            .stdout
+            .contains("a credencial vale, mas o plano de quem é dono do cofre não está ativo"),
+        "{}",
+        saida.stdout
+    );
+}
+
+#[tokio::test]
+async fn credencial_recusada_sai_5_sem_mostrar_o_token() {
+    let (srv, home, token) = app_recusada("doctor-app", 401, "revoked", "revogada").await;
     let saida = doctor(
         &home,
         &["--json"],

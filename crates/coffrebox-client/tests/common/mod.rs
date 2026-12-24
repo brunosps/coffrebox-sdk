@@ -190,6 +190,8 @@ pub struct ServerState {
     apps: HashMap<Uuid, (Uuid, EncryptedSnapshot)>,
     revoked: bool,
     down: bool,
+    /// Answer of the snapshot route instead of the snapshot (a refusal by the plan, for example).
+    snapshot_refusal: Option<(u16, String)>,
     snapshot_requests: u32,
     not_modified: u32,
 }
@@ -257,6 +259,9 @@ async fn snapshot(
         return StatusCode::NOT_FOUND.into_response();
     };
     st.snapshot_requests += 1;
+    if let Some((status, body)) = st.snapshot_refusal.clone() {
+        return (StatusCode::from_u16(status).unwrap(), body).into_response();
+    }
     let etag = format!("\"{}\"", revision_of(&snap));
     if headers.get("if-none-match").and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
         st.not_modified += 1;
@@ -314,6 +319,10 @@ impl FakeServer {
 
     pub fn set_revoked(&self, revoked: bool) {
         self.state.lock().unwrap().revoked = revoked;
+    }
+
+    pub fn refuse_snapshot(&self, refusal: Option<(u16, &str)>) {
+        self.state.lock().unwrap().snapshot_refusal = refusal.map(|(s, b)| (s, b.to_string()));
     }
 
     pub fn set_down(&self, down: bool) {

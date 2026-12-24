@@ -931,8 +931,27 @@ async fn erro_da_api(
 /// Falha de uma resposta de erro da API: a situação vem do `code` do corpo ou, sem ele, do status.
 fn falha_http(status: reqwest::StatusCode, corpo: &str, causa: String) -> anyhow::Error {
     let v: serde_json::Value = serde_json::from_str(corpo).unwrap_or_default();
+    if let Some(recusa) = recusa_do_plano(status, &v) {
+        return recusa;
+    }
     let code = v["error"]["code"].as_str().unwrap_or_default();
     falha(Codigo::da_api(status.as_u16(), code, false), causa)
+}
+
+/// Recusa por causa do plano de quem é dono do cofre (`plan_limit` e `read_only`): a causa é só a
+/// mensagem do servidor, que já vem no idioma da CLI e diz o próximo passo para quem pediu (o dono ou
+/// um membro). `None` nas outras respostas e quando o servidor não mandou mensagem.
+fn recusa_do_plano(
+    status: reqwest::StatusCode,
+    corpo: &serde_json::Value,
+) -> Option<anyhow::Error> {
+    let erro = &corpo["error"];
+    let codigo = Codigo::da_api(status.as_u16(), erro["code"].as_str()?, false);
+    if !matches!(codigo, Codigo::LimiteDoPlano | Codigo::SoLeitura) {
+        return None;
+    }
+    let mensagem = tela::linha(erro["message"].as_str()?);
+    (!mensagem.trim().is_empty()).then(|| falha(codigo, mensagem))
 }
 
 /// Grava (cria ou troca) itens num cofre aberto, numa mutação só: ou entram todos, ou nenhum.
@@ -1086,16 +1105,22 @@ impl Conteudo {
 
 /// Os bytes de um item de arquivo; marca que não confere vira um erro que diz como regravar.
 fn bytes_do_arquivo(payload: &ItemPayload) -> Result<Zeroizing<Vec<u8>>> {
-    payload.bytes_do_arquivo().map_err(|_| {
-        falha(
-            Codigo::Interno,
-            tr!(
-                "item.arquivo_quebrado",
-                chave = payload.nome,
-                chave_shell = argumento_de_shell(&payload.nome)
-            ),
-        )
-    })
+    payload
+        .bytes_do_arquivo()
+        .map_err(|_| falha_arquivo_quebrado(&payload.nome))
+}
+
+/// Item de arquivo danificado (o conteúdo não confere com o tamanho): a mesma mensagem no `get` e no
+/// `export`, com a linha que grava o arquivo de novo.
+pub(crate) fn falha_arquivo_quebrado(nome: &str) -> anyhow::Error {
+    falha(
+        Codigo::Interno,
+        tr!(
+            "item.arquivo_quebrado",
+            chave = nome,
+            chave_shell = argumento_de_shell(nome)
+        ),
+    )
 }
 
 /// Um argumento de shell entre aspas simples, para a linha de comando sugerida numa mensagem: o
@@ -1612,6 +1637,9 @@ fn falha_da_api(
     status: reqwest::StatusCode,
     body: &serde_json::Value,
 ) -> anyhow::Error {
+    if let Some(recusa) = recusa_do_plano(status, body) {
+        return recusa;
+    }
     let msg = body["error"]["message"].as_str().unwrap_or("");
     let codigo = Codigo::da_api(
         status.as_u16(),
@@ -4153,6 +4181,8 @@ fn erro_sdk_por_codigo(codigo: &str) -> anyhow::Error {
     let mensagem = match codigo {
         "COFFREBOX_NOT_FOUND"
         | "COFFREBOX_REVOKED"
+        | "COFFREBOX_PLAN_INACTIVE"
+        | "COFFREBOX_PLAN_LIMIT"
         | "COFFREBOX_OFFLINE"
         | "COFFREBOX_TAMPERED"
         | "COFFREBOX_STALE_CACHE"

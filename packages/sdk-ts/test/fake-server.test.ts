@@ -10,6 +10,9 @@ import {
   type CoffreboxOptions,
   ConfigError,
   OfflineError,
+  PlanInactiveError,
+  PlanLimitError,
+  RevokedError,
   TamperedError,
 } from "../src/index.js";
 import { diskRevision, fx, onCleanup, runCleanups, scenario } from "./helpers/fake-server.js";
@@ -125,5 +128,63 @@ describe("server tampering", () => {
     await expect(client.refresh()).rejects.toBeInstanceOf(TamperedError);
     expect(await diskRevision(cacheDir)).toBe(2);
     expect(await client.get("DATABASE_URL")).toBe(fx.values.rev2);
+  });
+});
+
+describe("refusals by the owner's plan", () => {
+  const body = (code: string) => ({ error: { code, message: "fictitious server message" } });
+  const cases = [
+    ["403 read_only", { status: 403, body: body("read_only") }, PlanInactiveError],
+    ["403 plan_limit", { status: 403, body: body("plan_limit") }, PlanLimitError],
+    ["403 with another code", { status: 403, body: body("forbidden") }, RevokedError],
+    ["403 without a body", { status: 403 }, RevokedError],
+    ["403 with a null body", { status: 403, body: null }, RevokedError],
+    ["401 with a plan code", { status: 401, body: body("read_only") }, RevokedError],
+  ] as const;
+  for (const [name, refusal, expected] of cases) {
+    it(`${name} is ${expected.name}, wipes the cache, and reads again once it is over`, async () => {
+      const { srv, cacheDir } = await scenario();
+      const client = await connect(srv.url, cacheDir);
+      expect(await diskRevision(cacheDir)).toBe(2);
+
+      srv.snapshotRefusal = refusal;
+      await expect(client.refresh()).rejects.toBeInstanceOf(expected);
+      await expect(fs.readdir(path.join(cacheDir, fx.app_id))).rejects.toThrow();
+      // Nothing is left in memory: the next read asks the server again.
+      await expect(client.get("DATABASE_URL")).rejects.toBeInstanceOf(expected);
+
+      srv.snapshotRefusal = null;
+      expect(await client.get("DATABASE_URL")).toBe(fx.values.rev2);
+      expect(await diskRevision(cacheDir)).toBe(2);
+    });
+  }
+
+  it("a 403 whose body never ends is a revocation within the deadline, and closes the connection", async () => {
+    const { srv, cacheDir } = await scenario();
+    const client = await connect(srv.url, cacheDir);
+    srv.snapshotRefusal = { status: 403, endless: true };
+    const start = Date.now();
+    await expect(client.refresh()).rejects.toBeInstanceOf(RevokedError);
+    expect(Date.now() - start).toBeLessThan(4500);
+    await expect.poll(() => srv.endlessClosed).toBe(1);
+  });
+
+  it("a 403 with a body over 16 KiB is a revocation", async () => {
+    const { srv, cacheDir } = await scenario();
+    const client = await connect(srv.url, cacheDir);
+    srv.snapshotRefusal = {
+      status: 403,
+      body: { ...body("read_only"), padding: "x".repeat(16 * 1024) },
+    };
+    await expect(client.refresh()).rejects.toBeInstanceOf(RevokedError);
+  });
+
+  it("does not fall back to the cache when the server goes down after the refusal", async () => {
+    const { srv, cacheDir } = await scenario();
+    const client = await connect(srv.url, cacheDir);
+    srv.snapshotRefusal = { status: 403, body: body("read_only") };
+    await expect(client.refresh()).rejects.toBeInstanceOf(PlanInactiveError);
+    await srv.stop();
+    await expect(client.get("DATABASE_URL")).rejects.toBeInstanceOf(OfflineError);
   });
 });

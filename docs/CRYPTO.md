@@ -716,23 +716,60 @@ the installed folder controls the extension (installation is manual, with no sto
    The PIN has 6 to 12 ASCII digits. A wrong PIN, another person and a tampered envelope give the
    same error (`[PIN_WRONG]`).
    - **Where it lives:** `cfb_cifrado_pin` in `storage.session`, under the session key of (2):
-     `{ v: 1, cofre: "cfb1.pin.…", tentativas, expiraEm, servidor, email, userId }`. The keys and
-     the token are under the PIN; `expiraEm`, the server and the e-mail stay outside so an expired
-     session is erased without asking for the PIN and the PIN screen can show the account.
+     `{ v: 1, cofre: "cfb1.pin.…", tentativas, expiraEm, servidor, email, userId, renovavel }`. The
+     keys and the token are under the PIN; `expiraEm`, the server, the e-mail and whether the session
+     is renewable stay outside so an expired session is erased without asking for the PIN and the
+     PIN screen can show the account.
    - **Locking to the PIN:** with the PIN in effect, the lock button, inactivity and a locked screen
      clear the background page's memory and `storage.session`, except `cfb_cifrado_pin` and the
      session key, without `POST /auth/logout`. Inactivity and a locked screen count when the system
      reports them to the extension (`idle` after 15 minutes, and `locked`). Firefox does not emit
      `locked`, so there only inactivity counts; on some Linux setups the system may not report
-     inactivity at all. The server session lasts until it expires (24 h at most); the PIN does not
-     extend it. Without a PIN in effect, none of this happens and (3) applies as before.
+     inactivity at all. The server session lasts until it expires. While locked to the PIN, the
+     token is not in memory and the session is not renewed: it expires 24 h after the last use (see
+     "Session renewed while in use" below). Without a PIN in effect, none of this happens and (3)
+     applies as before.
    - **Unlocking:** every attempt stores `tentativas + 1` before deriving, in a single queue, so two
      popups or a service worker restart do not reset the count. With the right PIN the keys and the
-     token go back to memory and the count resets. On the 5th error or "Sign in with the master
-     password", the extension erases everything (memory, `storage.session` and the IndexedDB key).
-     Since the token is under the PIN, it cannot revoke it: the server session expires by itself
-     within 24 h, and nobody holds the token except whoever cracks the PIN from a copy made earlier.
-     Closing the browser erases `storage.session`, and the PIN is gone until the next full sign-in.
+     token go back to memory, the count resets and the token is swapped (below). On the 5th error or
+     "Sign in with the master password", the extension erases everything (memory, `storage.session`
+     and the IndexedDB key). Since the token is under the PIN, it cannot revoke it: the server
+     session expires by itself 24 h after the last use, and nobody holds the token except whoever
+     cracks the PIN from a copy made earlier. Closing the browser erases `storage.session`, and the
+     PIN is gone until the next full sign-in.
+   - **Session renewed while in use (extension 0.3.3):** the extension's sign-in asks for a
+     renewable session (`renewable: true`; `access_tokens.renewable` and `login_at`). While the
+     extension is unlocked, opening the popup, copying, filling and any API call renew the session
+     (`POST /auth/session/renew`) at most every 15 min: it becomes valid for 24 h after the request,
+     never past **7 days from the full sign-in** (master password and second factor), a cap the
+     server keeps and the extension cannot move. The PIN entry's expiry follows. **Unlocking with
+     the PIN swaps the token** (`rotate: true`). The extension draws the new token (32 bytes) and
+     sends it; the server stores it with the same `login_at`, revokes the old one in the same
+     transaction and records the swap in the audit trail (`user.session.rotate`, with the IP, no
+     token). The background page locks the copy again with the PIN that was just typed
+     (`pin_seal`), only if the copy is still the one that was opened: if the extension locked to
+     the PIN meanwhile, the leftover copy takes the new token; when fully locked, the new token is
+     revoked. If the swap's response is lost, the extension renews with the new token to learn
+     whether it happened. The swap tries up to 3 times, starting no attempt after 30 s, and the PIN
+     stays in memory until it ends: in the worst case (a server that does not answer, with another
+     renewal queued before it), up to about 1 min.
+     Without a confirmed swap, the extension keeps the current token and the PIN copy (the project
+     owner's decision) and tries again at the next unlock. The swap locks the account on the
+     server, like "end all sessions", the master-password change and the authenticator reset, so a
+     mass revocation during the swap also catches the new token; ending one session follows
+     `replaced_by` and ends the same session's current token. The web vault and the CLI do not
+     renew: their sessions keep a fixed 24 h from sign-in.
+   - **What renewal changes for a stolen copy:** before, whoever cracked the PIN of a copy got a
+     token valid for at most 24 h from sign-in. Now the token is valid until the owner unlocks with
+     the PIN again, because the swap kills the old one, or until 24 h without use; if the owner's
+     swap does not happen (no network or the server is down), it stays valid until the next swap.
+     Whoever holds the token can also renew it, and swap it before the owner does, up to the 7-day
+     cap. In that case the owner's next unlock gets `401` and asks for the master password, which
+     signals that something is wrong, and the attacker's swap is in the audit trail. Renewing and
+     swapping have separate limits (30 and 10 per minute), and only swaps that happened count
+     toward the swap limit, so neither endless renewing nor invalid swap requests block the
+     owner's swap. Against this, "End all sessions" in the web vault and changing the master
+     password revoke every token at once.
    - **WebAssembly memory:** the extension's (and the web vault's) WASM zeroes all heap memory it
      frees (the `zeroizing-alloc` allocator, pinned version), the core zeroes Argon2id's 64 MiB
      working memory for the master password and the PIN, and keys in the core's types and in
@@ -850,18 +887,20 @@ always runs, in this order:
   SDK reruns verification steps 1–6 with the `COFFREBOX_TOKEN` in memory and checks
   `now_ms - fetched_at_ms <= maxStaleMs`.
 - On `401 Unauthorized` or `403 Forbidden` (revoked application), the SDK **immediately deletes**
-  the `.snapshot` file, clears the in-memory cache and returns a typed `Revoked` error.
+  the `.snapshot` file, clears the in-memory cache and returns a typed `Revoked` error. When the
+  `403` body has the `error.code` `read_only` or `plan_limit` (the plan of the vault's owner), it
+  wipes the same way and the error is `PlanInactive` or `PlanLimit` (Rust SDK 0.5.0 and TS SDK 0.2.0).
 
 ## 7. Export (`coffre export`)
 
-CLI 0.8.0 exports a whole vault to an **age** file (`age-encryption.org/v1`) encrypted with an **export
-passphrase**. Both the format and the tool are standard: the file opens with `coffre export open` or with any age
+The CLI (since 0.8.0) and the web vault export a whole vault to an **age** file (`age-encryption.org/v1`)
+encrypted with an **export passphrase**. Both the format and the tool are standard: the file opens with `coffre export open` or with any age
 implementation (`age -d`), without the server and without the account.
 
 **Exception to rules 1, 2 and 3 of §1.**
-- The export's encryption is the age format's, through the `age` 0.13 crate, and it lives in the CLI, outside
-  `coffrebox-core`. Only the CLI exports for now; if the web vault or the extension ever export, the code moves to
-  the core and WASM.
+- The export's encryption is the age format's, through the `age` 0.13 crate, in `coffrebox-core` (the `exportar`
+  module, behind the `export` feature, since core 0.4.0). The CLI and the web vault (through the WASM) call the same
+  function and produce the same file; the core still does no I/O, and the caller reads and writes.
 - The envelope is age's, with the `age-encryption.org/v1` header, not a `cfb1.` one. The document inside is
   versioned by `format` and `version`.
 - No primitive was invented: age is a public specification (C2SP) with independent implementations. For the
@@ -876,11 +915,26 @@ implementation (`age -d`), without the server and without the account.
   terminal, the CLI refuses: it does not read the passphrase from just any stdin.
 
 **Encryption** (`age::scrypt::Recipient` and `age::Encryptor::with_recipients`):
-- one `scrypt` stanza, with a 16-byte salt and the work factor age calibrates to about 1 s on the exporting
-  machine, up to 21: on a machine fast enough to go beyond that, the export encrypts again with 21, so that the file
-  opens in coffre itself;
+- one `scrypt` stanza, with a 16-byte salt and a work factor fixed at **18** (2^18, about 256 MiB), in the CLI and
+  on the web: about 1 s in the browser, and below the `typage` cap of 20, so the file opens with any age tool. Up
+  to CLI 0.9.0, the factor was the one age calibrated to about 1 s on the exporting machine, up to 21;
 - the 16-byte file key is encrypted in the stanza with ChaCha20-Poly1305;
 - the content follows in 64 KiB chunks with ChaCha20-Poly1305 (STREAM), and the header carries HMAC-SHA-256.
+
+**On the web** (Phase 8):
+- the page's WASM verifies the snapshot again against the local trust state, as when opening the vault, and builds
+  the document through the core (`exportar_documento`);
+- a *worker* encrypts with `exportar_cofre(document, passphrase)` in a WASM instance of its own. The 256 MiB scrypt
+  stays out of the instance that holds the session's keys: if memory runs out, only the worker stops, and the memory
+  comes back when it ends;
+- the spreadsheet comes from `exportar_csv(document)`, only after the risk confirmation, which includes the formula
+  risk;
+- the server receives neither the passphrase nor the content. Before the download, the page records `vault.export`
+  in the vault's audit trail, with the format only (`age` or `csv`). Without that record, the page downloads
+  nothing. It is a page rule, not a barrier: whoever reads the vault has the same data without a record (through
+  the browser console or by reading the items). The server accepts up to 30 records per hour per person and vault
+  and answers 429 above that, so a loop cannot flood the vault's activity;
+- the WASM does not expose opening exports: on wasm32, the factor-21 cap (2 GiB) does not fit in memory.
 
 **Opening.** The CLI reads the whole file into memory (up to 256 MiB; the ciphertext is not secret), which also
 works for a pipe, and checks it before asking for the passphrase:
@@ -890,7 +944,8 @@ works for a pipe, and checks it before asking for the passphrase:
   or more only opens with `age -d`;
 - the file must be passphrase-encrypted (`is_scrypt`).
 
-age's own limit applies too: up to 4 above the factor calibrated on the opening device.
+age's own limit (up to 4 above the factor calibrated on the opening device) is replaced by the cap of 21, since
+core 0.4.0: otherwise the factor-18 file from the web would not open on a slow or busy machine.
 
 **Document** (UTF-8 JSON, inside age). Field names are a contract:
 
@@ -938,12 +993,18 @@ age's own limit applies too: up to 4 above the factor calibrated on the opening 
 - **The passphrase is the file's only protection.** Whoever takes the file can attack the passphrase offline,
   without a limit on attempts, paying the scrypt cost on each one. Hence the 12-character minimum; a long phrase is
   better.
+  - The minimum only counts length (characters, the same count in the core, the CLI and the web): it does not
+    measure strength.
+  - With the fixed factor 18, each guess costs up to 8 times less than with a CLI 0.9.0 export made on a fast
+    machine (which calibrated up to 21), and 2 to 4 times less on an ordinary machine. On a long passphrase the
+    difference is small; on a weak one, not even 21 would help.
 - **The file is not signed.** Whoever knows the passphrase can build another file with the same format. `open` does
   not prove origin: an export is a copy and a way out, not a trusted channel between people.
 - **An exported copy stays valid forever.** Revoking access, removing a member or rotating the vault key later does
   not reach the file. Treat it as the vault itself.
-- **The server does not know an export happened.** To it, this is a vault read like any other: the audit trail
-  records the read, not that a copy left.
+- **The server only knows about exports made on the web.** Through the CLI, it is a vault read like any other: the
+  audit trail records the read, not that a copy left. On the web, the page records `vault.export` before the
+  download; a tampered browser can skip that record, so it shows normal use and does not prove no copy left.
 - **What shows without the passphrase:** the scrypt work factor, in the header, and the file size, which hints at
   the volume of secrets.
 - **Memory.** The plaintext document and the copies the CLI builds sit in buffers zeroed on the way out. Left out:

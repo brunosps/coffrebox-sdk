@@ -1,6 +1,6 @@
 {
   "name": "@brunosps00/coffrebox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-knowledge secrets for Node.js apps: load your Coffrebox vault into process.env, with an encrypted offline cache.",
   "license": "MIT",
   "author": "Bruno Santos",

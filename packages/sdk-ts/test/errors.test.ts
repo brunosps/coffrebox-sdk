@@ -4,6 +4,8 @@ import {
   FORMAT_VERSION,
   NotFoundError,
   OfflineError,
+  PlanInactiveError,
+  PlanLimitError,
   RevokedError,
   StaleCacheError,
   TamperedError,
@@ -18,6 +20,8 @@ describe("@brunosps00/coffrebox — errors", () => {
     const cases: [Error & { kind: string; code: string }, string, string][] = [
       [new NotFoundError("DATABASE_URL"), "NotFound", "COFFREBOX_NOT_FOUND"],
       [new RevokedError(), "Revoked", "COFFREBOX_REVOKED"],
+      [new PlanInactiveError(), "PlanInactive", "COFFREBOX_PLAN_INACTIVE"],
+      [new PlanLimitError(), "PlanLimit", "COFFREBOX_PLAN_LIMIT"],
       [new OfflineError(), "Offline", "COFFREBOX_OFFLINE"],
       [new TamperedError("rollback"), "Tampered", "COFFREBOX_TAMPERED"],
       [new StaleCacheError(), "StaleCache", "COFFREBOX_STALE_CACHE"],
